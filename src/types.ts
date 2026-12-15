@@ -26,6 +26,8 @@ export interface Player {
   targetY: number;
   facing: Direction;
   alive: boolean;
+  /** Its player disconnected this round: it stands still, and doesn't count toward the last one standing. */
+  idle: boolean;
   maxBombs: number;
   bombRange: number;
   speed: number;
@@ -47,7 +49,7 @@ export interface Intent {
   bombPresses: number;
 }
 
-/** Returns a human's intent, or null if that player has disconnected. */
+/** Returns a human's intent, or null if that player has disconnected (their robot then stands idle). */
 export type ReadIntent = (player: Player) => Intent | null;
 
 export interface Round {

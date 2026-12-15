@@ -83,13 +83,46 @@ describe('all-bot rounds', () => {
 });
 
 describe('humans', () => {
-  test('a disconnected human is removed from the round', () => {
+  test('a disconnected human stands idle instead of leaving the round', () => {
     const round = createRound([{ name: 'Guest', kind: 'net', id: 'peer-1' }, ...bots().slice(1)], {
       endWhenNoHumans: false,
       rng: seededRng(1),
     });
-    for (let tick = 0; tick < 200; tick++) simulateStep(round, TICK, noHumans);
-    expect(round.players[0]?.alive).toBe(false);
+    for (let tick = 0; tick < 200; tick++) simulateStep(round, TICK, noHumans); // past the countdown
+    expect(round.players[0]).toMatchObject({ alive: true, x: 1, y: 1 }); // still in the spawn corner
+    expect(round.bombs.filter(b => b.owner === 0)).toHaveLength(0);
+  });
+
+  test('an idle robot does not count as standing: the last connected player wins', () => {
+    const round = createRound(
+      [
+        { name: 'Gone', kind: 'net', id: 'peer-1' },
+        { name: 'You', kind: 'local', id: 0 },
+        ...bots().slice(2),
+      ],
+      { endWhenNoHumans: false, rng: seededRng(1) },
+    );
+    const readIntent = (player: { kind: string }): Intent | null =>
+      player.kind === 'net' ? null : { direction: DIRECTION.NONE, bombPresses: 0 };
+    for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, readIntent); // through the countdown
+    for (const bot of round.players.slice(2)) bot.alive = false;
+    simulateStep(round, TICK, readIntent);
+    expect(round).toMatchObject({ over: true, winner: 1, message: 'You wins the round!' });
+  });
+
+  test('a round with only idle robots left is a draw', () => {
+    const round = createRound(
+      [
+        { name: 'Gone', kind: 'net', id: 'peer-1' },
+        { name: 'Also gone', kind: 'net', id: 'peer-2' },
+        ...bots().slice(2),
+      ],
+      { endWhenNoHumans: false, rng: seededRng(1) },
+    );
+    for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, noHumans);
+    for (const bot of round.players.slice(2)) bot.alive = false;
+    simulateStep(round, TICK, noHumans);
+    expect(round).toMatchObject({ over: true, winner: -1, message: 'Draw!' });
   });
 
   test('a human walks and drops a bomb from their intent', () => {
