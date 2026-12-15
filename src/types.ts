@@ -47,7 +47,7 @@ export interface Intent {
   bombPresses: number;
 }
 
-/** Returns a human's intent, or null if that player has disconnected. */
+/** Returns a human's intent, or null if that player has disconnected (their robot then stands idle). */
 export type ReadIntent = (player: Player) => Intent | null;
 
 export interface Round {

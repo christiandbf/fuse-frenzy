@@ -7,7 +7,9 @@
  *   1. Both sides derive, from the Room code, a relay room name (a hash) and an
  *      AES-GCM key. Everything sent through the public relays is encrypted.
  *   2. The Guest broadcasts {k:'join', id, n:name, sdp:offer} on every relay,
- *      repeating it until the Host replies {k:'answer', sdp} or {k:'full'}.
+ *      repeating it until the Host replies {k:'answer', sdp}. While the Host
+ *      replies {k:'full'}, the Guest keeps asking (with a fresh request id, as
+ *      the Host caches replies by id) until a Seat frees up.
  *   3. Host and Guest then talk directly over WebRTC (peer.ts) and the Guest
  *      leaves the relays. The Host stays on them so others can still join.
  *   A new Host first broadcasts {k:'probe'}; a Host already using that code
@@ -40,8 +42,9 @@ export type GuestStatus =
   | 'no-relays' // no relay could be reached
   | 'no-host' // nobody answered for this code
   | 'unreachable' // the Host answered, but no direct connection could be made
-  | 'full'
-  | 'host-left';
+  | 'full' // the Room is full: still asking, in case a Seat frees up
+  | 'host-left' // the Host said goodbye
+  | 'lost'; // the direct connection died without a goodbye
 
 /** Why creating a Room failed. */
 export class OnlineError extends Error {
@@ -93,7 +96,8 @@ interface GuestRoom {
   link: PeerLink | null;
   accept: ((answer: string) => Promise<void>) | null;
   answered: boolean;
-  firstRelayAt: number;
+  /** When the search timeout started: the first relay opening, then each "full" reply. 0 before that. */
+  searchingSince: number;
   timers: ReturnType<typeof setInterval>[];
   snapshot: WireSnapshot | null;
   snapshotSeq: number;
@@ -243,16 +247,19 @@ export async function createRoom(): Promise<string> {
 
     const probe = await seal(key, { k: 'probe' });
     const taken = await new Promise<boolean>(resolve => {
-      host.onProbeReply = () => resolve(true);
       const send = () => {
         for (const relay of host.relays) relay.request(host.probeId, probe);
       };
-      send();
       const repeat = setInterval(send, ONLINE.codeCheckMs / 3);
-      setTimeout(() => {
+      const finish = (result: boolean) => {
         clearInterval(repeat);
-        resolve(false);
-      }, ONLINE.codeCheckMs);
+        clearTimeout(deadline);
+        host.onProbeReply = null;
+        resolve(result);
+      };
+      const deadline = setTimeout(() => finish(false), ONLINE.codeCheckMs);
+      host.onProbeReply = () => finish(true);
+      send();
     });
     if (room !== host) throw new OnlineError('no-relays');
     if (!taken) {
@@ -386,7 +393,7 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     link: null,
     accept: null,
     answered: false,
-    firstRelayAt: 0,
+    searchingSince: 0,
     timers: [],
     snapshot: null,
     snapshotSeq: -1,
@@ -399,7 +406,6 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     open(relayRoom, { onReply: (rid, data) => onGuestReply(guest, rid, data) }),
   );
 
-  const startedAt = Date.now();
   const { link, offer, accept } = await offerLink(iceServers, {
     onOpen: () => {
       if (room !== guest) return;
@@ -417,7 +423,7 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     onControl: text => {
       if (parse(text)?.t === 'bye') endGuest(guest, 'host-left');
     },
-    onClose: () => endGuest(guest, guest.status === 'connected' ? 'host-left' : 'unreachable'),
+    onClose: () => endGuest(guest, guest.status === 'connected' ? 'lost' : 'unreachable'),
   });
   guest.link = link;
   guest.accept = accept;
@@ -427,12 +433,13 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
   }
 
   const request = await seal(key, { k: 'join', id: guest.id, n: playerName, sdp: offer });
+  const startedAt = Date.now(); // after gathering candidates, so that doesn't eat into relayTimeoutMs
   const ask = () => {
-    if (room !== guest || guest.status !== 'searching') return;
+    if (room !== guest || (guest.status !== 'searching' && guest.status !== 'full')) return;
     const now = Date.now();
-    if (!guest.firstRelayAt && guest.relays.some(relay => relay.isOpen())) guest.firstRelayAt = now;
-    if (!guest.firstRelayAt && now - startedAt > ONLINE.relayTimeoutMs) endGuest(guest, 'no-relays');
-    else if (guest.firstRelayAt && now - guest.firstRelayAt > ONLINE.hostSearchTimeoutMs) {
+    if (!guest.searchingSince && guest.relays.some(relay => relay.isOpen())) guest.searchingSince = now;
+    if (!guest.searchingSince && now - startedAt > ONLINE.relayTimeoutMs) endGuest(guest, 'no-relays');
+    else if (guest.searchingSince && now - guest.searchingSince > ONLINE.hostSearchTimeoutMs) {
       endGuest(guest, 'no-host');
     } else {
       for (const relay of guest.relays) relay.request(guest.requestId, request);
@@ -448,11 +455,18 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
 async function onGuestReply(guest: GuestRoom, rid: string, data: string): Promise<void> {
   if (rid !== guest.requestId || guest.answered) return;
   const message = await unseal(guest.key, data);
-  if (!message || guest.answered || room !== guest || guest.status !== 'searching') return;
+  if (!message || guest.answered || room !== guest) return;
+  if (guest.status !== 'searching' && guest.status !== 'full') return;
   if (message.k === 'full') {
-    guest.answered = true;
-    endGuest(guest, 'full');
-  } else if (message.k === 'answer' && typeof message.sdp === 'string' && guest.accept) {
+    guest.status = 'full';
+    guest.searchingSince = Date.now(); // the Host is there, so keep waiting
+    guest.requestId = randomId(REQUEST_ID_LENGTH);
+  } else if (
+    message.k === 'answer' &&
+    typeof message.sdp === 'string' &&
+    message.sdp.length <= MAX_SDP_LENGTH &&
+    guest.accept
+  ) {
     guest.answered = true;
     guest.status = 'connecting';
     setTimeout(() => {
@@ -469,8 +483,7 @@ async function onGuestReply(guest: GuestRoom, rid: string, data: string): Promis
 /** Stops a Guest's connection attempt or connection, keeping the reason for the status line. */
 function endGuest(guest: GuestRoom, status: GuestStatus): void {
   if (room !== guest || guest.status === status) return;
-  const wasLive =
-    guest.status === 'searching' || guest.status === 'connecting' || guest.status === 'connected';
+  const wasLive = ['searching', 'full', 'connecting', 'connected'].includes(guest.status);
   if (!wasLive) return;
   guest.status = status;
   for (const timer of guest.timers) clearInterval(timer);

@@ -92,7 +92,68 @@ test('a guest joins a hosted room, moves and drops a bomb', async ({ context }) 
   expect(errors).toEqual([]);
 });
 
-test('guests learn when the room is full and when the host leaves', async ({ context }) => {
+/** Stops a page's JavaScript, as a frozen tab or dead network would look to the others. Returns a resume function. */
+async function freeze(context: BrowserContext, page: Page): Promise<() => Promise<void>> {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Debugger.enable');
+  await cdp.send('Debugger.pause');
+  return async () => {
+    await cdp.send('Debugger.resume');
+    await cdp.detach();
+  };
+}
+
+async function startRoundAndWaitOutCountdown(host: Page): Promise<void> {
+  await host.bringToFront();
+  await host.click('#start');
+  await expect
+    .poll(() => host.evaluate(() => window.fuseFrenzy?.round?.countdown ?? 1))
+    .toBeLessThanOrEqual(0);
+}
+
+test('a guest who drops mid-round leaves their robot standing idle', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  const guest = await openPage(context, errors);
+  const code = await hostRoom(host);
+  await joinAs(guest, 'Luis', code);
+  await expect(host.locator('#status')).toContainText('2/4 players');
+  await startRoundAndWaitOutCountdown(host);
+
+  await freeze(context, guest);
+  // The host notices once the heartbeat times out.
+  await expect(host.locator('#status')).toContainText('1/4 players', { timeout: 8000 });
+  await host.waitForTimeout(200); // a few ticks after the drop
+  expect(await host.evaluate(() => window.fuseFrenzy?.round?.players[1]?.alive)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('a guest who lost their connection is told so and can rejoin', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  const guest = await openPage(context, errors);
+  const code = await hostRoom(host);
+  await joinAs(guest, 'Luis', code);
+  await expect(host.locator('#status')).toContainText('2/4 players');
+  await startRoundAndWaitOutCountdown(host);
+
+  const resume = await freeze(context, guest);
+  await expect(host.locator('#status')).toContainText('1/4 players', { timeout: 8000 });
+  await resume();
+  await expect(guest.locator('#status')).toContainText(`Lost the connection to the host. Join ${code} again`);
+
+  await guest.click('#back');
+  await joinAs(guest, 'Luis', code);
+  await expect(guest.locator('#status')).toContainText('Watching: you join next round');
+  await expect(host.locator('#status')).toContainText('2/4 players');
+  expect(errors).toEqual([]);
+});
+
+test('a guest waits for a seat in a full room, and everyone learns when the host leaves', async ({
+  context,
+}) => {
   await context.addInitScript(installLocalRelay);
   const errors: string[] = [];
   const host = await openPage(context, errors);
@@ -109,7 +170,13 @@ test('guests learn when the room is full and when the host leaves', async ({ con
 
   const late = await openPage(context, errors);
   await joinAs(late, 'Ola', code);
-  await expect(late.locator('#status')).toContainText(`Room ${code} is full.`);
+  await expect(late.locator('#status')).toContainText(`Room ${code} is full. Waiting for a free seat…`);
+
+  // A seat frees up: the waiting guest gets it without doing anything.
+  await guests.shift()?.close();
+  await expect(late.locator('#status')).toContainText('Waiting for the host to start');
+  await expect(host.locator('#status')).toContainText('4/4 players');
+  guests.push(late);
 
   await host.close();
   for (const guest of guests) {

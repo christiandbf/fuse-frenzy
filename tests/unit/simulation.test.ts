@@ -83,13 +83,14 @@ describe('all-bot rounds', () => {
 });
 
 describe('humans', () => {
-  test('a disconnected human is removed from the round', () => {
+  test('a disconnected human stands idle instead of leaving the round', () => {
     const round = createRound([{ name: 'Guest', kind: 'net', id: 'peer-1' }, ...bots().slice(1)], {
       endWhenNoHumans: false,
       rng: seededRng(1),
     });
-    for (let tick = 0; tick < 200; tick++) simulateStep(round, TICK, noHumans);
-    expect(round.players[0]?.alive).toBe(false);
+    for (let tick = 0; tick < 200; tick++) simulateStep(round, TICK, noHumans); // past the countdown
+    expect(round.players[0]).toMatchObject({ alive: true, x: 1, y: 1 }); // still in the spawn corner
+    expect(round.bombs.filter(b => b.owner === 0)).toHaveLength(0);
   });
 
   test('a human walks and drops a bomb from their intent', () => {

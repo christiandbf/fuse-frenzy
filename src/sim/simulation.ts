@@ -198,11 +198,8 @@ function updatePlayer(round: Round, player: Player, dt: number, readIntent: Read
   if (player.kind === 'bot') {
     direction = chooseBotMove(round, player); // may place a bomb itself
   } else {
-    const intent = readIntent(player);
-    if (!intent) {
-      player.alive = false;
-      return;
-    }
+    // Disconnected (null): the robot finishes its step, then stands idle until the round ends.
+    const intent = readIntent(player) ?? { direction: DIRECTION.NONE, bombPresses: player.bombPresses };
     direction = intent.direction;
     if (intent.bombPresses !== player.bombPresses) {
       player.bombPresses = intent.bombPresses;

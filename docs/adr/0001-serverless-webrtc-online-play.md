@@ -7,7 +7,7 @@ Online play used to run on the claude.ai artifact `room` capability, which tied 
 - **Copy-paste handshake blobs** (truly no signaling server): rejected because each Guest needs two ~200-character pastes, so there is no typeable Room code.
 - **Hosted backend** (Firebase, Supabase, PeerJS cloud): rejected for the account, keys and vendor lock-in.
 - **Nostr relays for signaling**: rejected because they need secp256k1 Schnorr signatures, which WebCrypto lacks; with zero runtime dependencies we would have to hand-write that cryptography.
-- **A public TURN relay for networks that can't connect directly**: rejected because it means an API key in the shipped file, rate limits, and a third party carrying game traffic. Instead, `ONLINE` config has an empty TURN slot.
+- **A public TURN relay for networks that can't connect directly**: rejected because it means an API key in the shipped file, rate limits, and a third party carrying game traffic. Instead, a comment in `ONLINE.iceServers` shows where to add your own TURN server.
 
 ## Consequences
 

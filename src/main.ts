@@ -101,10 +101,12 @@ async function beginOnlineSession(asHost: boolean): Promise<void> {
     showGameScreen();
     $('net').textContent = ONLINE_READY;
   } catch (error) {
-    $('net').textContent =
-      error instanceof OnlineError && error.reason === 'no-free-code'
+    $('net').textContent = !(error instanceof OnlineError)
+      ? 'Something went wrong starting online play. Reload the page and try again.'
+      : error.reason === 'no-free-code'
         ? 'Could not find a free room code. Try again.'
         : NO_RELAYS;
+    if (!(error instanceof OnlineError)) console.error(error);
     leaveRoom();
   }
   setOnlineButtonsEnabled(true);
@@ -218,9 +220,11 @@ function statusMessage(view: SnapshotView | null): string {
       case 'unreachable':
         return "Couldn't connect to the host directly: one of your networks blocks peer-to-peer connections.";
       case 'full':
-        return `Room ${roomCode} is full.`;
+        return `Room ${roomCode} is full. Waiting for a free seat…`;
       case 'host-left':
         return 'The host left the room.';
+      case 'lost':
+        return `Lost the connection to the host. Join ${roomCode} again to play from the next round.`;
       default:
         break;
     }

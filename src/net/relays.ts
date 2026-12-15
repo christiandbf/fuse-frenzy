@@ -10,7 +10,8 @@
  *
  * Both are reduced to the same request/reply shape: a request is broadcast to
  * everyone listening on a room, and its listener can send one reply back to
- * the sender. No imports, so this file also runs in Node for live checks.
+ * the sender. Anyone can publish to these public services, so everything
+ * received is size-capped here and validated by online.ts.
  */
 
 export interface RelayHandlers {
@@ -30,6 +31,9 @@ export interface Relay {
 /** Opens a relay for one room. `room` is a hex string at least 32 characters long. */
 export type RelayFactory = (room: string, handlers: RelayHandlers) => Relay;
 
+/** Anything bigger from a relay is dropped: real handshake messages are a few KiB. */
+const MAX_RELAY_MESSAGE_BYTES = 32 * 1024;
+
 /** Request ids: 16 characters from [a-z0-9]. */
 export const REQUEST_ID_LENGTH = 16;
 
@@ -48,6 +52,8 @@ export function relayFor(url: string): RelayFactory {
 interface Socket {
   send(data: string | Uint8Array<ArrayBuffer>): void;
   isOpen(): boolean;
+  /** Drops the current connection; it reconnects after the usual backoff. */
+  reconnect(): void;
   close(): void;
 }
 
@@ -96,6 +102,7 @@ function reconnectingSocket(
       if (ws?.readyState === WebSocket.OPEN) ws.send(data);
     },
     isOpen: () => ws?.readyState === WebSocket.OPEN,
+    reconnect: () => ws?.close(),
     close: () => {
       closed = true;
       clearTimeout(retry);
@@ -146,6 +153,7 @@ export function mqttRelay(url: string): RelayFactory {
     let subscribed = false;
     let buffer = new Uint8Array(0);
     let ping: ReturnType<typeof setInterval> | undefined;
+    let awaitingPong = false;
 
     const publish = (topic: string, message: object) =>
       socket.send(mqttPacket(0x30, [...mqttString(topic), ...utf8.encode(JSON.stringify(message))]));
@@ -174,7 +182,11 @@ export function mqttRelay(url: string): RelayFactory {
         const topics = handlers.onRequest ? [myTopic, roomTopic] : [myTopic];
         socket.send(mqttPacket(0x82, [0, 1, ...topics.flatMap(topic => [...mqttString(topic), 0])]));
       } else if (type === 9) {
-        subscribed = true; // SUBACK
+        // SUBACK: a return code of 0x80 or more means the broker refused that topic.
+        if (body.subarray(2).every(code => code < 0x80)) subscribed = true;
+        else socket.reconnect();
+      } else if (type === 13) {
+        awaitingPong = false; // PINGRESP
       } else if (type === 3) {
         const topicLength = ((body[0] ?? 0) << 8) | (body[1] ?? 0);
         const topic = fromUtf8.decode(body.subarray(2, 2 + topicLength));
@@ -202,6 +214,12 @@ export function mqttRelay(url: string): RelayFactory {
           length += (byte & 0x7f) * multiplier;
           multiplier *= 128;
         } while (byte & 0x80 && index < 5);
+        if (length > MAX_RELAY_MESSAGE_BYTES) {
+          // Too big to be ours: don't buffer it, start over on a fresh connection.
+          buffer = new Uint8Array(0);
+          socket.reconnect();
+          return;
+        }
         if (buffer.length < index + length) return;
         onPacket(buffer[0] as number, buffer.subarray(index, index + length));
         buffer = buffer.slice(index + length);
@@ -225,7 +243,18 @@ export function mqttRelay(url: string): RelayFactory {
           ]),
         );
         clearInterval(ping);
-        ping = setInterval(() => socket.send(new Uint8Array([0xc0, 0])), (MQTT_KEEPALIVE_S * 1000) / 2);
+        awaitingPong = false;
+        ping = setInterval(
+          () => {
+            if (awaitingPong) {
+              socket.reconnect(); // no answer to the last ping: the connection is dead
+              return;
+            }
+            awaitingPong = true;
+            socket.send(new Uint8Array([0xc0, 0])); // PINGREQ
+          },
+          (MQTT_KEEPALIVE_S * 1000) / 2,
+        );
       },
       onMessage,
       () => {
@@ -282,7 +311,7 @@ export function trackerRelay(url: string): RelayFactory {
       );
 
     const onMessage = (raw: ArrayBuffer | string) => {
-      if (typeof raw !== 'string') return;
+      if (typeof raw !== 'string' || raw.length > MAX_RELAY_MESSAGE_BYTES) return;
       let message: Record<string, unknown>;
       try {
         message = JSON.parse(raw);
