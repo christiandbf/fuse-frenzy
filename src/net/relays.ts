@@ -31,8 +31,8 @@ export interface Relay {
 /** Opens a relay for one room. `room` is a hex string at least 32 characters long. */
 export type RelayFactory = (room: string, handlers: RelayHandlers) => Relay;
 
-/** Anything bigger from a relay is dropped: real handshake messages are a few KiB. */
-const MAX_RELAY_MESSAGE_BYTES = 32 * 1024;
+/** Anything longer from a relay (bytes for MQTT, characters for trackers) is dropped: real handshake messages are a few KiB. */
+const MAX_RELAY_MESSAGE_LENGTH = 32 * 1024;
 
 /** Request ids: 16 characters from [a-z0-9]. */
 export const REQUEST_ID_LENGTH = 16;
@@ -52,6 +52,11 @@ export function relayFor(url: string): RelayFactory {
 interface Socket {
   send(data: string | Uint8Array<ArrayBuffer>): void;
   isOpen(): boolean;
+  /**
+   * The service accepted us: reset the reconnect backoff. Not done on connect,
+   * so a service that keeps refusing us is retried less and less often.
+   */
+  markHealthy(): void;
   /** Drops the current connection; it reconnects after the usual backoff. */
   reconnect(): void;
   close(): void;
@@ -78,10 +83,7 @@ function reconnectingSocket(
       return;
     }
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => {
-      delayMs = 1000;
-      onOpen();
-    };
+    ws.onopen = onOpen;
     ws.onmessage = event => onMessage(event.data as ArrayBuffer | string);
     ws.onclose = () => {
       onDown();
@@ -102,6 +104,9 @@ function reconnectingSocket(
       if (ws?.readyState === WebSocket.OPEN) ws.send(data);
     },
     isOpen: () => ws?.readyState === WebSocket.OPEN,
+    markHealthy: () => {
+      delayMs = 1000;
+    },
     reconnect: () => ws?.close(),
     close: () => {
       closed = true;
@@ -183,8 +188,12 @@ export function mqttRelay(url: string): RelayFactory {
         socket.send(mqttPacket(0x82, [0, 1, ...topics.flatMap(topic => [...mqttString(topic), 0])]));
       } else if (type === 9) {
         // SUBACK: a return code of 0x80 or more means the broker refused that topic.
-        if (body.subarray(2).every(code => code < 0x80)) subscribed = true;
-        else socket.reconnect();
+        if (body.subarray(2).every(code => code < 0x80)) {
+          subscribed = true;
+          socket.markHealthy();
+        } else {
+          socket.reconnect();
+        }
       } else if (type === 13) {
         awaitingPong = false; // PINGRESP
       } else if (type === 3) {
@@ -214,7 +223,7 @@ export function mqttRelay(url: string): RelayFactory {
           length += (byte & 0x7f) * multiplier;
           multiplier *= 128;
         } while (byte & 0x80 && index < 5);
-        if (length > MAX_RELAY_MESSAGE_BYTES) {
+        if (length > MAX_RELAY_MESSAGE_LENGTH) {
           // Too big to be ours: don't buffer it, start over on a fresh connection.
           buffer = new Uint8Array(0);
           socket.reconnect();
@@ -311,7 +320,7 @@ export function trackerRelay(url: string): RelayFactory {
       );
 
     const onMessage = (raw: ArrayBuffer | string) => {
-      if (typeof raw !== 'string' || raw.length > MAX_RELAY_MESSAGE_BYTES) return;
+      if (typeof raw !== 'string' || raw.length > MAX_RELAY_MESSAGE_LENGTH) return;
       let message: Record<string, unknown>;
       try {
         message = JSON.parse(raw);
@@ -319,6 +328,7 @@ export function trackerRelay(url: string): RelayFactory {
         return;
       }
       if (message.info_hash !== infoHash) return;
+      if (!announced) socket.markHealthy();
       announced = true;
       const offerId = message.offer_id;
       if (typeof offerId !== 'string') return;

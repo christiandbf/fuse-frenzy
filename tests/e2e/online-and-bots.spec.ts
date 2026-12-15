@@ -121,11 +121,30 @@ test('a guest who drops mid-round leaves their robot standing idle', async ({ co
   await expect(host.locator('#status')).toContainText('2/4 players');
   await startRoundAndWaitOutCountdown(host);
 
+  // Sample, every tick on the host, whether it still counts the guest and whether their robot lives.
+  // Bots may bomb the idle robot at any time, so what matters is the moment of the drop itself.
+  await host.evaluate(() => {
+    const samples: { connected: boolean; alive: boolean }[] = [];
+    Object.assign(window, { dropSamples: samples });
+    setInterval(() => {
+      samples.push({
+        connected: document.getElementById('status')?.textContent?.includes('2/4 players') ?? false,
+        alive: window.fuseFrenzy?.round?.players[1]?.alive ?? false,
+      });
+    }, 1000 / 60);
+  });
+
   await freeze(context, guest);
   // The host notices once the heartbeat times out.
   await expect(host.locator('#status')).toContainText('1/4 players', { timeout: 8000 });
-  await host.waitForTimeout(200); // a few ticks after the drop
-  expect(await host.evaluate(() => window.fuseFrenzy?.round?.players[1]?.alive)).toBe(true);
+  await host.waitForTimeout(200); // ~12 ticks after the drop
+  const samples = await host.evaluate(
+    () => (window as unknown as { dropSamples: { connected: boolean; alive: boolean }[] }).dropSamples,
+  );
+  const dropAt = samples.findIndex((sample, i) => i > 0 && !sample.connected && samples[i - 1]?.connected);
+  expect(dropAt).toBeGreaterThan(0);
+  test.skip(!samples[dropAt - 1]?.alive, 'a bot bombed the robot before the drop: nothing to check');
+  expect(samples.slice(dropAt, dropAt + 10).every(sample => sample.alive)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -180,7 +199,7 @@ test('a guest waits for a seat in a full room, and everyone learns when the host
 
   await host.close();
   for (const guest of guests) {
-    // Arrives at once via the goodbye message, or within the heartbeat timeout if that was lost.
+    // The Host's tab sends a goodbye as it closes. (Without it, Guests would see "Lost the connection".)
     await expect(guest.locator('#status')).toContainText('The host left the room.', { timeout: 8000 });
   }
   expect(errors).toEqual([]);

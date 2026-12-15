@@ -101,12 +101,13 @@ async function beginOnlineSession(asHost: boolean): Promise<void> {
     showGameScreen();
     $('net').textContent = ONLINE_READY;
   } catch (error) {
-    $('net').textContent = !(error instanceof OnlineError)
-      ? 'Something went wrong starting online play. Reload the page and try again.'
-      : error.reason === 'no-free-code'
-        ? 'Could not find a free room code. Try again.'
-        : NO_RELAYS;
-    if (!(error instanceof OnlineError)) console.error(error);
+    if (!(error instanceof OnlineError)) {
+      console.error(error);
+      $('net').textContent = 'Something went wrong starting online play. Reload the page and try again.';
+    } else {
+      $('net').textContent =
+        error.reason === 'no-free-code' ? 'Could not find a free room code. Try again.' : NO_RELAYS;
+    }
     leaveRoom();
   }
   setOnlineButtonsEnabled(true);

@@ -142,9 +142,9 @@ export const ONLINE = {
   relayTimeoutMs: 8000,
   /** A Host listens this long for another Host already using a new code. */
   codeCheckMs: 2000,
-  /** How often a Guest repeats its join request until the Host answers. */
+  /** How often a Guest repeats its join request: until the Host answers, and while the Room is full. */
   joinRetryMs: 1500,
-  /** A Guest gives up on finding the Host after this long. */
+  /** A Guest gives up after the Host has not answered for this long (it answers "full" while the Room is full). */
   hostSearchTimeoutMs: 10_000,
   /** After the Host answers, the direct connection must open within this long. */
   connectTimeoutMs: 12_000,

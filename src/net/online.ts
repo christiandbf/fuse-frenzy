@@ -9,7 +9,7 @@
  *   2. The Guest broadcasts {k:'join', id, n:name, sdp:offer} on every relay,
  *      repeating it until the Host replies {k:'answer', sdp}. While the Host
  *      replies {k:'full'}, the Guest keeps asking (with a fresh request id, as
- *      the Host caches replies by id) until a Seat frees up.
+ *      the Host caches replies by id) until another Guest leaves.
  *   3. Host and Guest then talk directly over WebRTC (peer.ts) and the Guest
  *      leaves the relays. The Host stays on them so others can still join.
  *   A new Host first broadcasts {k:'probe'}; a Host already using that code
@@ -42,9 +42,15 @@ export type GuestStatus =
   | 'no-relays' // no relay could be reached
   | 'no-host' // nobody answered for this code
   | 'unreachable' // the Host answered, but no direct connection could be made
-  | 'full' // the Room is full: still asking, in case a Seat frees up
-  | 'host-left' // the Host said goodbye
+  | 'full' // the Room is full: still asking, in case another Guest leaves
+  | 'host-left' // the Host said goodbye, or stopped answering while we waited for room
   | 'lost'; // the direct connection died without a goodbye
+
+/** Still asking the relays for the Host. */
+const isAsking = (status: GuestStatus): boolean => status === 'searching' || status === 'full';
+/** Not ended yet: asking, connecting or connected. */
+const isLive = (status: GuestStatus): boolean =>
+  isAsking(status) || status === 'connecting' || status === 'connected';
 
 /** Why creating a Room failed. */
 export class OnlineError extends Error {
@@ -435,12 +441,13 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
   const request = await seal(key, { k: 'join', id: guest.id, n: playerName, sdp: offer });
   const startedAt = Date.now(); // after gathering candidates, so that doesn't eat into relayTimeoutMs
   const ask = () => {
-    if (room !== guest || (guest.status !== 'searching' && guest.status !== 'full')) return;
+    if (room !== guest || !isAsking(guest.status)) return;
     const now = Date.now();
     if (!guest.searchingSince && guest.relays.some(relay => relay.isOpen())) guest.searchingSince = now;
     if (!guest.searchingSince && now - startedAt > ONLINE.relayTimeoutMs) endGuest(guest, 'no-relays');
     else if (guest.searchingSince && now - guest.searchingSince > ONLINE.hostSearchTimeoutMs) {
-      endGuest(guest, 'no-host');
+      // A Host that answered "full" and then went quiet has left.
+      endGuest(guest, guest.status === 'full' ? 'host-left' : 'no-host');
     } else {
       for (const relay of guest.relays) relay.request(guest.requestId, request);
     }
@@ -456,7 +463,7 @@ async function onGuestReply(guest: GuestRoom, rid: string, data: string): Promis
   if (rid !== guest.requestId || guest.answered) return;
   const message = await unseal(guest.key, data);
   if (!message || guest.answered || room !== guest) return;
-  if (guest.status !== 'searching' && guest.status !== 'full') return;
+  if (!isAsking(guest.status)) return;
   if (message.k === 'full') {
     guest.status = 'full';
     guest.searchingSince = Date.now(); // the Host is there, so keep waiting
@@ -483,8 +490,7 @@ async function onGuestReply(guest: GuestRoom, rid: string, data: string): Promis
 /** Stops a Guest's connection attempt or connection, keeping the reason for the status line. */
 function endGuest(guest: GuestRoom, status: GuestStatus): void {
   if (room !== guest || guest.status === status) return;
-  const wasLive = ['searching', 'full', 'connecting', 'connected'].includes(guest.status);
-  if (!wasLive) return;
+  if (!isLive(guest.status)) return;
   guest.status = status;
   for (const timer of guest.timers) clearInterval(timer);
   for (const relay of guest.relays) relay.close();
