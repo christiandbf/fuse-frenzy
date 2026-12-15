@@ -30,6 +30,10 @@ _Avoid_: watcher, observer
 One match on a fresh board, from the start until one player (or nobody) is left.
 _Avoid_: game, match
 
+**Idle robot**:
+The robot of a player who disconnected during a **Round**: it stands still until the **Round** ends, can still be blown up, and never counts toward the last one standing, so it can't win.
+_Avoid_: ghost, AFK player
+
 **Seat**:
 One of the four player slots in a **Round**, held by the **Host**, a **Guest**, a local player, or a bot.
 _Avoid_: slot, player number

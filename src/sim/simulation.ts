@@ -88,6 +88,7 @@ function createPlayer(seat: Seat, index: number): Player {
     targetY: y,
     facing: DIRECTION.DOWN,
     alive: true,
+    idle: false,
     maxBombs: RULES.startBombs,
     bombRange: RULES.startRange,
     speed: RULES.startSpeed,
@@ -199,7 +200,12 @@ function updatePlayer(round: Round, player: Player, dt: number, readIntent: Read
     direction = chooseBotMove(round, player); // may place a bomb itself
   } else {
     // Disconnected (null): the robot finishes its step, then stands idle until the round ends.
-    const intent = readIntent(player) ?? { direction: DIRECTION.NONE, bombPresses: player.bombPresses };
+    const intent = player.idle ? null : readIntent(player);
+    if (!intent) {
+      player.idle = true;
+      movePlayer(round, player, DIRECTION.NONE, dt);
+      return;
+    }
     direction = intent.direction;
     if (intent.bombPresses !== player.bombPresses) {
       player.bombPresses = intent.bombPresses;
@@ -246,7 +252,8 @@ function killPlayersInWallsOrFlames(round: Round): void {
 }
 
 function checkRoundOver(round: Round): boolean {
-  const alive = round.players.filter(player => player.alive);
+  // Idle robots can still be blown up, but they don't keep a round going and can't win it.
+  const alive = round.players.filter(player => player.alive && !player.idle);
   const humansAlive = alive.some(player => player.kind !== 'bot');
   const humansLost = round.endWhenNoHumans && !humansAlive;
   if (alive.length >= 2 && !humansLost) return false;
@@ -267,7 +274,7 @@ function checkRoundOver(round: Round): boolean {
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /**
- * Compact copy of the round for guests (~400 bytes; presence limit is 4 KiB).
+ * Compact copy of the round for guests (~400 bytes; keep it under ~1 KiB, one network packet).
  * Short keys and arrays keep it small. decodeSnapshot (ui/render.ts) reads it.
  *
  *   g  grid as one string            p  players: [x, y, alive 0|1, facing, name, peerId]

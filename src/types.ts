@@ -26,6 +26,8 @@ export interface Player {
   targetY: number;
   facing: Direction;
   alive: boolean;
+  /** Its player disconnected this round: it stands still, and doesn't count toward the last one standing. */
+  idle: boolean;
   maxBombs: number;
   bombRange: number;
   speed: number;
