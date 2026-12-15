@@ -1,0 +1,125 @@
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #171a2b;
+  color: #eef;
+  font:
+    15px system-ui,
+    sans-serif;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+h1 {
+  margin: 12px 0 4px;
+  letter-spacing: 0.08em;
+  color: #ffcb4d;
+}
+
+p {
+  margin: 8px auto;
+  max-width: 460px;
+  line-height: 1.5;
+  padding: 0 12px;
+}
+
+button,
+input {
+  font: inherit;
+  border-radius: 10px;
+  border: 2px solid #5a628f;
+  background: #262b47;
+  color: #eef;
+  padding: 10px 16px;
+  margin: 5px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: #ffcb4d;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+input {
+  width: 150px;
+  text-align: center;
+}
+
+canvas {
+  display: block;
+  margin: 6px auto;
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+#score {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-weight: 600;
+}
+
+#pad {
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  max-width: 420px;
+  margin: auto;
+  padding: 4px 20px;
+  touch-action: none;
+}
+
+#dirs {
+  display: grid;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(3, 48px);
+  gap: 3px;
+}
+
+#dirs button,
+#boom {
+  margin: 0;
+  padding: 0;
+  touch-action: none;
+}
+
+#boom {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: #a8324a;
+  font-size: 30px;
+}
+
+@media (pointer: coarse) {
+  #pad.on {
+    display: flex;
+  }
+}
+
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: must beat id selectors such as #pad.on */
+  display: none !important;
+}
+
+.hint {
+  opacity: 0.7;
+  font-size: 13px;
+}

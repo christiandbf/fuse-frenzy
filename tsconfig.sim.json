@@ -1,0 +1,10 @@
+{
+  // Checks that the game rules stay headless: no DOM types are available here,
+  // so any use of window, document or canvas in these files fails to compile.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src/sim", "src/config.ts", "src/types.ts"]
+}
