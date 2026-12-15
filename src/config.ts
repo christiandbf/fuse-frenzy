@@ -102,12 +102,57 @@ export type Mode = (typeof MODE)[keyof typeof MODE];
 
 /* ---------- online ---------- */
 
+/** A WebRTC ICE server (same shape as the DOM's RTCIceServer, which this file can't name). */
+export interface IceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
 export const ONLINE = {
-  roomPrefix: 'ff-',
+  /** Bump when the wire format changes: rooms of different versions never see each other. */
+  protocolVersion: 1,
   codeLength: 4,
   codeAlphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', // no look-alikes such as 0/O, 1/I
+
+  /**
+   * Public handshake relays, used in parallel (see src/net/relays.ts). URLs
+   * containing "mqtt" are MQTT brokers; the rest are WebTorrent trackers.
+   */
+  relays: [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://tracker.openwebtorrent.com',
+    'wss://tracker.webtorrent.dev',
+  ],
+  /**
+   * STUN finds each browser's public address. To connect networks that block
+   * direct connections, add your own TURN server here:
+   * { urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }
+   */
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ] as IceServer[],
+
   snapshotIntervalMs: 60,
-  hostSearchTimeoutMs: 4000,
+  /** Guests resend their input this often, since the state channel drops lost packets. */
+  inputResendMs: 100,
+  /** How long anyone waits for the first relay to connect. */
+  relayTimeoutMs: 8000,
+  /** A Host listens this long for another Host already using a new code. */
+  codeCheckMs: 2000,
+  /** How often a Guest repeats its join request until the Host answers. */
+  joinRetryMs: 1500,
+  /** A Guest gives up on finding the Host after this long. */
+  hostSearchTimeoutMs: 10_000,
+  /** After the Host answers, the direct connection must open within this long. */
+  connectTimeoutMs: 12_000,
+  /** Gathering network candidates for a handshake stops after this long. */
+  iceGatherTimeoutMs: 3000,
+  /** Peers ping each other this often, and drop a peer that has been silent for the timeout. */
+  heartbeatMs: 1000,
+  heartbeatTimeoutMs: 4000,
 } as const;
 
 /* ---------- shared helpers ---------- */

@@ -1,32 +1,32 @@
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import type { RelayFactory } from '../../src/net/relays';
 
-/** Stand-in for the claude.ai room: tabs in one browser context share presence over a BroadcastChannel. */
-function installMockRoom(): void {
-  type Presence = Record<string, unknown>;
-  (window as unknown as { claude: unknown }).claude = {
-    use: async () => ({
-      join: async (name: string) => {
-        const me = Math.random().toString(36).slice(2);
-        const channel = new BroadcastChannel(name);
-        const all: Record<string, Presence> = { [me]: {} };
-        const send = () => channel.postMessage({ id: me, presence: all[me] });
-        channel.onmessage = (event: MessageEvent<{ id: string; presence: Presence }>) => {
-          const isNew = !all[event.data.id];
-          all[event.data.id] = event.data.presence;
-          if (isNew) send();
-        };
-        return {
-          presence: async (update: Presence) => {
-            Object.assign(all[me] as Presence, update);
-            send();
-          },
-          peers: () =>
-            Object.entries(all).map(([id, presence]) => ({ peer: id, sameTab: id === me, presence })),
-          leave: async () => {},
-        };
-      },
-    }),
+/**
+ * Stand-in for the public relays: tabs in one browser context swap handshake
+ * messages over a BroadcastChannel. The game connection itself is real WebRTC,
+ * with no STUN servers, so the test never leaves this machine.
+ */
+function installLocalRelay(): void {
+  type Message = { kind: 'request' | 'reply'; from?: string; to?: string; rid: string; data: string };
+  const localRelay: RelayFactory = (room, handlers) => {
+    const me = Math.random().toString(36).slice(2);
+    const channel = new BroadcastChannel(`relay-${room}`);
+    channel.onmessage = ({ data: message }: MessageEvent<Message>) => {
+      if (message.kind === 'request' && message.from !== me && handlers.onRequest) {
+        handlers.onRequest(message.rid, message.data, reply =>
+          channel.postMessage({ kind: 'reply', to: message.from, rid: message.rid, data: reply }),
+        );
+      } else if (message.kind === 'reply' && message.to === me) {
+        handlers.onReply(message.rid, message.data);
+      }
+    };
+    return {
+      isOpen: () => true,
+      request: (rid, data) => channel.postMessage({ kind: 'request', from: me, rid, data }),
+      close: () => channel.close(),
+    };
   };
+  window.fuseFrenzyNet = { relays: [localRelay], iceServers: [] };
 }
 
 async function openPage(context: BrowserContext, errors: string[]): Promise<Page> {
@@ -36,6 +36,23 @@ async function openPage(context: BrowserContext, errors: string[]): Promise<Page
   return page;
 }
 
+async function hostRoom(host: Page): Promise<string> {
+  await host.bringToFront();
+  await host.fill('#name', 'Ana');
+  await host.click('#host');
+  await expect(host.locator('#status')).toContainText('Room code:');
+  const code = await host.evaluate(() => window.fuseFrenzy?.roomCode ?? '');
+  expect(code).toMatch(/^[A-Z0-9]{4}$/);
+  return code;
+}
+
+async function joinAs(guest: Page, name: string, code: string): Promise<void> {
+  await guest.bringToFront();
+  await guest.fill('#name', name);
+  await guest.fill('#code', code);
+  await guest.click('#join');
+}
+
 const guestPosition = (host: Page) =>
   host.evaluate(() => {
     const player = window.fuseFrenzy?.round?.players[1];
@@ -43,22 +60,13 @@ const guestPosition = (host: Page) =>
   });
 
 test('a guest joins a hosted room, moves and drops a bomb', async ({ context }) => {
-  await context.addInitScript(installMockRoom);
+  await context.addInitScript(installLocalRelay);
   const errors: string[] = [];
   const host = await openPage(context, errors);
   const guest = await openPage(context, errors);
 
-  await host.bringToFront();
-  await host.fill('#name', 'Ana');
-  await host.click('#host');
-  await expect(host.locator('#status')).toContainText('Room code:');
-  const code = await host.evaluate(() => window.fuseFrenzy?.roomCode ?? '');
-  expect(code).toMatch(/^[A-Z0-9]{4}$/);
-
-  await guest.bringToFront();
-  await guest.fill('#name', 'Luis');
-  await guest.fill('#code', code);
-  await guest.click('#join');
+  const code = await hostRoom(host);
+  await joinAs(guest, 'Luis', code);
 
   await host.bringToFront();
   await expect(host.locator('#status')).toContainText('2/4 players');
@@ -84,11 +92,48 @@ test('a guest joins a hosted room, moves and drops a bomb', async ({ context }) 
   expect(errors).toEqual([]);
 });
 
+test('guests learn when the room is full and when the host leaves', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  const code = await hostRoom(host);
+
+  const guests: Page[] = [];
+  for (const name of ['Luis', 'Mia', 'Noa']) {
+    const guest = await openPage(context, errors);
+    await joinAs(guest, name, code);
+    await expect(guest.locator('#status')).toContainText('Waiting for the host to start');
+    guests.push(guest);
+  }
+  await expect(host.locator('#status')).toContainText('4/4 players');
+
+  const late = await openPage(context, errors);
+  await joinAs(late, 'Ola', code);
+  await expect(late.locator('#status')).toContainText(`Room ${code} is full.`);
+
+  await host.close();
+  for (const guest of guests) {
+    // Arrives at once via the goodbye message, or within the heartbeat timeout if that was lost.
+    await expect(guest.locator('#status')).toContainText('The host left the room.', { timeout: 8000 });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('joining a code nobody hosts says so', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const guest = await openPage(context, errors);
+  await joinAs(guest, 'Luis', 'ZZZZ');
+  await expect(guest.locator('#status')).toContainText('Looking for the host');
+  await expect(guest.locator('#status')).toContainText('No host found for ZZZZ', { timeout: 15_000 });
+  expect(errors).toEqual([]);
+});
+
 test('solo mode starts a round against three bots', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(String(error)));
   await page.goto('/');
-  await expect(page.locator('#net')).toContainText('Online play is unavailable');
+  await expect(page.locator('#net')).toContainText('Create a room and share its code');
   await page.click('#solo');
   await expect(page.locator('#status')).toContainText('You are Blue');
   await expect(page.locator('#score span')).toHaveCount(4);

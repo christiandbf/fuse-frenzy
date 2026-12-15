@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "test:soak": "SOAK=1 vitest run",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "test:e2e:live": "LIVE=1 playwright test online.live"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

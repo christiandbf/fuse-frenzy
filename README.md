@@ -14,22 +14,23 @@ npm run preview    # serve the build
 ```
 
 The build is **one self-contained file**, `dist/index.html`, with all JS and CSS inlined (`vite-plugin-singlefile`).
-Open it straight from disk (`file://`) or publish it as a single artifact page. Solo and same-keyboard modes work offline.
+Open it straight from disk (`file://`) or host it anywhere static. CI publishes it to GitHub Pages on every push to `main` (one-time setup: repo Settings → Pages → Source: "GitHub Actions"). Solo and same-keyboard modes work offline.
 
 ## Scripts
 
-| Script                            | What it does                                                                     |
-| --------------------------------- | -------------------------------------------------------------------------------- |
-| `npm run dev`                     | Vite dev server with hot module reload                                           |
-| `npm run build`                   | Typecheck, then build `dist/index.html`                                          |
-| `npm run typecheck`               | `tsc` on the whole project, plus `tsconfig.sim.json` (see Architecture)          |
-| `npm run lint` / `npm run format` | Biome: check / fix formatting, lint and import order                             |
-| `npm test`                        | Vitest unit tests for the simulation and bots (headless, ~7 s)                   |
-| `npm run test:soak`               | Adds a 200-round all-bot soak test (~1 min)                                      |
-| `npm run test:e2e`                | Playwright: builds, serves, plays an online host/guest exchange and a solo round |
-| `npm run check`                   | typecheck + lint + unit tests                                                    |
+| Script                            | What it does                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| `npm run dev`                     | Vite dev server with hot module reload                                          |
+| `npm run build`                   | Typecheck, then build `dist/index.html`                                         |
+| `npm run typecheck`               | `tsc` on the whole project, plus `tsconfig.sim.json` (see Architecture)         |
+| `npm run lint` / `npm run format` | Biome: check / fix formatting, lint and import order                            |
+| `npm test`                        | Vitest unit tests for the simulation and bots (headless, ~7 s)                  |
+| `npm run test:soak`               | Adds a 200-round all-bot soak test (~1 min)                                     |
+| `npm run test:e2e`                | Playwright: builds, serves, plays online rooms (local relay stand-in) and solo  |
+| `npm run test:e2e:live`           | Playwright: a host and guest connect through the real public relays (not in CI) |
+| `npm run check`                   | typecheck + lint + unit tests                                                   |
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on every push and PR, and uploads `dist/index.html`.
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on every push and PR, uploads `dist/index.html`, and deploys it to GitHub Pages from `main`.
 
 ## Files
 
@@ -42,13 +43,16 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 | `src/sim/board.ts`      | Board queries (`blastTiles`, `isWalkable`…), `placeBomb`, sudden-death order. No DOM.            |
 | `src/sim/simulation.ts` | Game rules: `createRound`, `simulateStep`, `encodeSnapshot`. No DOM.                             |
 | `src/sim/bot.ts`        | Bot AI (`chooseBotMove`). No DOM.                                                                |
-| `src/net/online.ts`     | Room join/leave and presence: the only module that talks to the network.                         |
-| `src/net/claude.d.ts`   | Types for the claude.ai `room` capability (`window.claude`).                                     |
+| `src/net/online.ts`     | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.  |
+| `src/net/peer.ts`       | One WebRTC connection: state and control data channels, heartbeat.                               |
+| `src/net/relays.ts`     | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                    |
 | `src/ui/input.ts`       | Keyboard and touch controls for the two local players.                                           |
 | `src/ui/render.ts`      | Canvas drawing from a decoded snapshot.                                                          |
 | `src/main.ts`           | Menus, HUD, sessions, the simulation loop and the render loop.                                   |
 | `tests/unit/`           | Vitest tests.                                                                                    |
-| `tests/e2e/`            | Playwright tests (with a BroadcastChannel stand-in for the room).                                |
+| `tests/e2e/`            | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                 |
+| `GLOSSARY.md`           | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Seat.                              |
+| `docs/adr/`             | Architecture decisions.                                                                          |
 
 To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULES` in `src/config.ts`.
 
@@ -66,14 +70,14 @@ To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULE
 
 ## Online protocol
 
-Uses the claude.ai artifact `room` capability (`claude.use("room")`), via `room.join('ff-<code>')`.
+No game server. The Host and each Guest connect directly over WebRTC; free public relays carry only the handshake. Why: `docs/adr/0001-serverless-webrtc-online-play.md`. Details are in the header comments of `src/net/`.
 
-- Guest presence: `{role:'guest', n:name, d:direction 0-4, b:bomb counter, at:joinTime}`.
-- Host presence: `{role:'host', s:snapshot}` published about every 60 ms (~400 bytes; presence limit is 4 KiB). Snapshot keys are documented on `encodeSnapshot`.
-- Guest data is validated in `readGuestIntent` and `decodeSnapshot`; names are only ever rendered as text.
-- To port to another transport (WebSocket, WebRTC), reimplement `src/net/online.ts` and keep its exports.
-
-The published artifact must declare `capabilities: {room: {}}`. Outside claude.ai, `window.claude` is absent and online buttons stay disabled.
+- **Finding each other.** From the Room code, both sides derive a relay room name (SHA-256) and an AES-GCM key (PBKDF2). The Guest broadcasts an encrypted `{k:'join', id, n:name, sdp}` on every relay in `ONLINE.relays` (2 MQTT brokers and 2 WebTorrent trackers) until the Host answers `{k:'answer', sdp}` or `{k:'full'}`. A new Host first checks with `{k:'probe'}` that no other Host has its code.
+- **Connecting.** STUN servers in `ONLINE.iceServers` find public addresses. There is no TURN server by default, so networks that block direct connections fail with a clear message; add your own TURN server to `ONLINE.iceServers` to fix that.
+- **Playing.** Two data channels per Guest. _State_ (unordered, never resent): the Host's `{q:seq, s:snapshot}` about every 60 ms (~400 bytes; keys documented on `encodeSnapshot`) and the Guest's `{q:seq, d:direction 0-4, b:bomb counter}`, resent every 100 ms. _Control_ (reliable): `{t:'bye'}` when leaving. A heartbeat drops a silent peer after 4 s.
+- **Rooms.** Up to 3 Guests, seated in the order they connected; a 4th is told the room is full. A Guest who joins mid-round is a Spectator until the next round. When the Host leaves, the Room ends.
+- **Untrusted input.** Handshakes are checked in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`; names are only ever rendered as text.
+- **Swapping the transport.** Reimplement `src/net/` behind the exports of `online.ts`. Relay URLs and ICE servers are plain config in `ONLINE`.
 
 ## Known limitations
 
@@ -82,4 +86,6 @@ The published artifact must declare `capabilities: {room: {}}`. Outside claude.a
 - Snapshot state is sent in full each tick, with no delta compression.
 - About 15-25% of all-bot rounds end in a draw during sudden death.
 - The innermost sudden-death row lists two tiles twice (harmless: they just become walls again).
-- Not tested over a real network.
+- Some network pairs (symmetric NAT, strict corporate Wi-Fi) can't connect without a TURN server, which isn't configured by default.
+- The public relays are best-effort services. If all four are down, nobody can join (games in progress continue). `npm run test:e2e:live` checks them.
+- The Room code is short, so handshake encryption only deters casual snooping; game traffic itself is always encrypted by WebRTC.

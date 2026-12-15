@@ -6,6 +6,7 @@ Grid bomb-arena game, 1-4 players, TypeScript + Canvas. `README.md` holds the fi
 
 - Every change: `npm run check` (typecheck, lint, unit tests).
 - Touching `src/main.ts`, `src/ui/`, `src/net/`, `index.html` or the build: also `npm run test:e2e`.
+- Touching `src/net/` or `ONLINE` relays and ICE servers: also `npm run test:e2e:live` (real public relays; needs the internet, not run in CI).
 - Touching rules or bots (`src/sim/`, `RULES` in `src/config.ts`): also `npm run test:soak`.
 - `npm run format` fixes Biome lint and import-order complaints; run it before `check`.
 
@@ -15,11 +16,11 @@ These hold the design together; the checks catch only some of them.
 
 - **Headless sim.** `src/sim/` is pure logic on a plain `Round` passed as the first argument. `tsconfig.sim.json` fails the typecheck if it reaches for the DOM.
 - **Seeded randomness.** Every random draw in the sim comes from `round.rng`, so tests replay exactly.
-- **One network seam.** `src/net/online.ts` is the only module that talks to the network; keep its exports stable so the transport stays swappable.
-- **One render path.** Every mode draws via `encodeSnapshot` → `decodeSnapshot` → `drawFrame`. A new piece of visible state goes into the snapshot, and the snapshot stays well under the 4 KiB presence limit (~400 bytes today).
-- **Untrusted guests.** Guest presence is validated in `readGuestIntent` and `decodeSnapshot`; player names reach the page only as text (`textContent`, canvas `fillText`).
-- **Single self-contained file.** The build is one `dist/index.html` that runs from `file://`: zero runtime dependencies, no fetched assets or fonts.
-- **Test hook.** E2E tests read `window.fuseFrenzy` (`round`, `wins`, `roomCode`); keep that shape when refactoring `main.ts`.
+- **One network seam.** `src/net/` is the only code that talks to the network, and `src/net/online.ts` is its single entry point: `main.ts` imports nothing else from `src/net/`. There is no game server: Host and Guests connect directly over WebRTC, and public relays carry only the encrypted handshake (`docs/adr/0001-serverless-webrtc-online-play.md`).
+- **One render path.** Every mode draws via `encodeSnapshot` → `decodeSnapshot` → `drawFrame`. A new piece of visible state goes into the snapshot, and the snapshot stays under ~1 KiB so it fits one network packet (~400 bytes today): it travels on a channel that never resends, so a split message is lost whole if any piece is.
+- **Untrusted peers.** Everything from the network is validated: handshakes in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`. Player names reach the page only as text (`textContent`, canvas `fillText`).
+- **Single self-contained file.** The build is one `dist/index.html` that runs from `file://`: zero runtime dependencies, no fetched assets or fonts. Its only network use is online play.
+- **Test hooks.** E2E tests read `window.fuseFrenzy` (`round`, `wins`, `roomCode`), and swap the public relays for a local stand-in through `window.fuseFrenzyNet`; keep both shapes when refactoring.
 
 ## Repo conventions
 

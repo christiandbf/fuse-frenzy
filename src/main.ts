@@ -17,22 +17,22 @@ import {
   sanitizeName,
 } from './config';
 import {
+  createRoom,
   currentRoomCode,
-  detectOnlineSupport,
-  findHost,
-  hostLastSeen,
+  guestStatus,
   hostSnapshot,
   isInRoom,
   isValidRoomCode,
-  joinedRoomAt,
   joinRoom,
   leaveRoom,
   myPeerId,
+  OnlineError,
   onlineGuests,
+  onlineSupported,
   publishInput,
   publishSnapshot,
-  randomRoomCode,
   readGuestIntent,
+  relaysReachable,
 } from './net/online';
 import { createRound, encodeSnapshot, simulateStep } from './sim/simulation';
 import type { Player, Round, Seat, SnapshotView, WireSnapshot } from './types';
@@ -82,29 +82,36 @@ function beginLocalSession(localMode: typeof MODE.SOLO | typeof MODE.DUO): void 
 }
 
 async function beginOnlineSession(asHost: boolean): Promise<void> {
-  const code = asHost ? randomRoomCode() : $<HTMLInputElement>('code').value.trim().toUpperCase();
-  if (!isValidRoomCode(code)) {
+  const code = $<HTMLInputElement>('code').value.trim().toUpperCase();
+  if (!asHost && !isValidRoomCode(code)) {
     $('net').textContent = `Type the ${ONLINE.codeLength}-character room code.`;
     return;
   }
 
   setOnlineButtonsEnabled(false);
+  $('net').textContent = asHost ? 'Creating a room…' : 'Joining…';
   try {
-    const role = asHost ? MODE.HOST : MODE.GUEST;
-    await joinRoom(code, role, playerName());
-    mode = role;
+    if (asHost) await createRoom();
+    else await joinRoom(code, playerName());
+    mode = asHost ? MODE.HOST : MODE.GUEST;
     round = null;
     wins = [0, 0, 0, 0];
     resetLocalBombPresses(0);
     resetDisplayPositions();
     showGameScreen();
+    $('net').textContent = ONLINE_READY;
   } catch (error) {
-    const reason = (error as { code?: string } | null)?.code ?? 'error';
-    $('net').textContent = `Could not join the room (${reason}). Try again.`;
+    $('net').textContent =
+      error instanceof OnlineError && error.reason === 'no-free-code'
+        ? 'Could not find a free room code. Try again.'
+        : NO_RELAYS;
     leaveRoom();
   }
   setOnlineButtonsEnabled(true);
 }
+
+const ONLINE_READY = 'Create a room and share its code, or type a code to join one.';
+const NO_RELAYS = "Couldn't reach the online relays. Check your internet connection and try again.";
 
 const playerName = (): string =>
   $<HTMLInputElement>('name').value.trim().slice(0, MAX_NAME_LENGTH) || 'Player';
@@ -129,9 +136,9 @@ function startRound(): void {
       ...onlineGuests().map(
         (guest): Seat => ({
           kind: 'net',
-          id: guest.peer,
-          name: sanitizeName(guest.presence.n),
-          bombPresses: Number(guest.presence.b) || 0,
+          id: guest.id,
+          name: sanitizeName(guest.name),
+          bombPresses: guest.bombPresses,
         }),
       ),
     ];
@@ -192,18 +199,30 @@ function statusMessage(view: SnapshotView | null): string {
   const roomCode = currentRoomCode();
   if (mode === MODE.HOST) {
     const playerCount = onlineGuests().length + 1;
-    const prefix = `Room code: ${roomCode} · ${playerCount}/${MAX_PLAYERS} players. `;
+    const reachable = relaysReachable() ? '' : 'Reconnecting to the relays: new guests must wait. ';
+    const prefix = `Room code: ${roomCode} · ${playerCount}/${MAX_PLAYERS} players. ${reachable}`;
     if (!round) return `${prefix}Press Start when everyone is in (bots fill empty seats).`;
     return prefix + (round.over ? round.message : '');
   }
 
   if (mode === MODE.GUEST) {
-    if (!findHost()) {
-      if (hostLastSeen()) return 'The host left the room.';
-      if (Date.now() - joinedRoomAt() > ONLINE.hostSearchTimeoutMs) {
-        return `No host found for ${roomCode}. Check the code.`;
-      }
-      return 'Looking for the host…';
+    switch (guestStatus()) {
+      case 'searching':
+        return `Looking for the host of room ${roomCode}…`;
+      case 'connecting':
+        return 'Found the host. Connecting…';
+      case 'no-relays':
+        return NO_RELAYS;
+      case 'no-host':
+        return `No host found for ${roomCode}. Check the code, and that you both have the latest version of the page.`;
+      case 'unreachable':
+        return "Couldn't connect to the host directly: one of your networks blocks peer-to-peer connections.";
+      case 'full':
+        return `Room ${roomCode} is full.`;
+      case 'host-left':
+        return 'The host left the room.';
+      default:
+        break;
     }
     if (!view) return `In room ${roomCode}. Waiting for the host to start…`;
     if (view.message) return view.message;
@@ -273,21 +292,20 @@ $('start').onclick = event => {
   startRound();
 };
 $('back').onclick = showMenu;
+// Say goodbye when the tab closes, so the others know at once instead of after the heartbeat timeout.
+window.addEventListener('pagehide', () => leaveRoom());
 
 setLocalInputListener(() => {
   if (mode === MODE.GUEST) publishInput(currentDirection(0), localBombPresses(0));
 });
 bindInputHandlers(() => mode);
 
-detectOnlineSupport().then(available => {
-  if (available) {
-    setOnlineButtonsEnabled(true);
-    $('net').textContent = 'Online play ready. Friends need access to this page: share it with them first.';
-  } else {
-    $('net').textContent =
-      'Online play is unavailable in this view. Open the published page while signed in. Local modes work.';
-  }
-});
+if (onlineSupported()) {
+  setOnlineButtonsEnabled(true);
+  $('net').textContent = ONLINE_READY;
+} else {
+  $('net').textContent = 'Online play needs a browser with WebRTC. Local modes work.';
+}
 
 setInterval(tick, 1000 / 60);
 requestAnimationFrame(frame);
