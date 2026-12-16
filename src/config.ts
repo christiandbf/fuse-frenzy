@@ -109,7 +109,7 @@ export interface IceServer {
   credential?: string;
 }
 
-/** TURN servers given when building (vite.config.ts): none by default. */
+/** TURN servers given when building (vite.config.ts); the published build uses Metered Open Relay (ADR 0002). */
 declare const __TURN_SERVERS__: IceServer[];
 
 export const ONLINE = {
@@ -133,7 +133,7 @@ export const ONLINE = {
    * direct connections, add a TURN server: either here,
    * { urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }
    * or when building, with TURN_URLS (comma-separated), TURN_USERNAME and
-   * TURN_CREDENTIAL (see vite.config.ts). The default build has none.
+   * TURN_CREDENTIAL (see vite.config.ts). Without those, the build has none.
    */
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
