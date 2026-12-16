@@ -5,7 +5,16 @@
  * format needs nothing extra. Pure: no DOM, no audio, so it is unit-tested.
  */
 
-import { type BoardSize, isPowerUp, type PowerUpTile, TILE, tileIndex, tileX, tileY } from '../config';
+import {
+  type BoardSize,
+  type CelebrationName,
+  isPowerUp,
+  type PowerUpTile,
+  TILE,
+  tileIndex,
+  tileX,
+  tileY,
+} from '../config';
 import type { SnapshotView } from '../types';
 
 export type SoundEvent =
@@ -18,7 +27,9 @@ export type SoundEvent =
   /** A power-up was collected; own when a player on this device collected it. */
   | { kind: 'collect'; powerUp: PowerUpTile; own: boolean }
   /** The countdown shows a new number of seconds; 0 means the round just started. */
-  | { kind: 'countdown'; secondsLeft: number };
+  | { kind: 'countdown'; secondsLeft: number }
+  /** The winner's Celebration just started. */
+  | { kind: 'celebration'; name: CelebrationName };
 
 export type SoundEventKind = SoundEvent['kind'];
 
@@ -79,6 +90,9 @@ export function soundEvents(
   // Nothing else compares across rounds: the board, bombs and players all start over.
   if (!prev || isNewRound(prev, next) || prev.players.length !== next.players.length) return events;
   if (prev.grid.length !== next.grid.length) return events;
+
+  const celebration = next.celebration?.name;
+  if (celebration && !prev.celebration?.name) events.push({ kind: 'celebration', name: celebration });
 
   const isOwn = (seat: number | null) => seat !== null && ownSeats.includes(seat);
 

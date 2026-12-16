@@ -22,6 +22,7 @@ function view(changes: Partial<SnapshotView> = {}): SnapshotView {
     over: false,
     wins: [0, 0],
     suddenDeath: false,
+    celebration: null,
     ...changes,
   };
 }
@@ -133,5 +134,14 @@ describe('soundEvents', () => {
       players: dead.players.map((p, i) => (i === 0 ? { ...p, alive: false } : p)),
     };
     expect(soundEvents(before, after, [0])).toEqual([]);
+  });
+
+  test('a celebration sounds once, when it starts', () => {
+    const picking = view({ over: true, celebration: { seat: 0, name: null, seconds: 1 } });
+    const started = view({ over: true, celebration: { seat: 0, name: 'shush', seconds: 0 } });
+    expect(soundEvents(picking, started, [0])).toEqual([{ kind: 'celebration', name: 'shush' }]);
+    expect(
+      soundEvents(started, { ...started, celebration: { seat: 0, name: 'shush', seconds: 0.1 } }, [0]),
+    ).toEqual([]);
   });
 });

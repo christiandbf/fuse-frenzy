@@ -118,8 +118,45 @@ describe('snapshot', () => {
     }
     for (const index of open.filter((_, i) => i % 3 === 1)) round.flames.set(index, 0.3);
     round.message = `${WIDE_NAME} wins the round!`;
+    round.winner = 0;
+    round.celebration = { name: 'robotDance', seconds: 1234.56, lastDirection: null };
     const message = JSON.stringify({ q: 1_000_000, s: encodeSnapshot(round, Array(MAX_PLAYERS).fill(999)) });
     expect(new TextEncoder().encode(message).length).toBeLessThan(1024); // the data channel sends UTF-8
+  });
+
+  test('carries the celebration only once there is a winner', () => {
+    const round = createRound(guests(4), { endWhenNoHumans: false, rng: () => 0.5 });
+    expect(encodeSnapshot(round, [0, 0, 0, 0]).ce).toBeUndefined();
+    expect(decodeSnapshot(encodeSnapshot(round, [0, 0, 0, 0]))?.celebration).toBeNull();
+
+    round.winner = 2;
+    round.celebration = { name: null, seconds: 0.456, lastDirection: null };
+    expect(decodeSnapshot(encodeSnapshot(round, [0, 0, 0, 0]))?.celebration).toEqual({
+      seat: 2,
+      name: null,
+      seconds: 0.46,
+    });
+    round.celebration = { name: 'calmDown', seconds: 1, lastDirection: null };
+    expect(decodeSnapshot(encodeSnapshot(round, [0, 0, 0, 0]))?.celebration).toEqual({
+      seat: 2,
+      name: 'calmDown',
+      seconds: 1,
+    });
+  });
+
+  test('a celebration that makes no sense is ignored', () => {
+    const round = createRound(guests(2), { endWhenNoHumans: false, rng: () => 0.5 });
+    const wire = encodeSnapshot(round, [0, 0]);
+    const celebration = (ce: unknown) =>
+      decodeSnapshot({ ...wire, ce: ce as [number, number, number] })?.celebration;
+    expect(celebration([1, 1, 0])).toMatchObject({ seat: 1, name: 'shush' });
+    expect(celebration([5, 1, 0])).toBeNull(); // no such seat
+    expect(celebration([1, 9, 0])).toBeNull(); // no such celebration
+    expect(celebration([1, 1, -1])).toBeNull();
+    expect(celebration([1, 1, 'x'])).toBeNull();
+    expect(celebration('junk')).toBeNull();
+    round.players[1] = { ...(round.players[1] as (typeof round.players)[number]), alive: false };
+    expect(decodeSnapshot({ ...encodeSnapshot(round, [0, 0]), ce: [1, 1, 0] })?.celebration).toBeNull();
   });
 
   test('a grid that does not fit the board is bad data', () => {

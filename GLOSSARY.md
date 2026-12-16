@@ -30,6 +30,10 @@ _Avoid_: watcher, observer
 One match on a fresh board, from the start until one player (or nobody) is left.
 _Avoid_: game, match
 
+**Celebration**:
+What the winner of a **Round** performs once it is over, picked by its winner from four: Shush, Knee slide, Calm down and Robot dance. A **Round** that ends with no winner has no **Celebration**.
+_Avoid_: emote, taunt, victory dance
+
 **Idle robot**:
 The robot of a player who disconnected during a **Round**: it stands still until the **Round** ends, can still be blown up, and never counts toward the last one standing, so it can't win.
 _Avoid_: ghost, AFK player

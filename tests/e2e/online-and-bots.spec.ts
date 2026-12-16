@@ -269,6 +269,38 @@ test('solo mode starts a round against three bots', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('the winner of a solo round picks a celebration, and Next round waits for it', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto('/');
+  await page.click('#solo');
+  await expect
+    .poll(() => page.evaluate(() => window.fuseFrenzy?.round?.countdown ?? 1))
+    .toBeLessThanOrEqual(0);
+  // Knock the bots out, as if one last flame had caught them all.
+  await page.evaluate(() => {
+    for (const bot of window.fuseFrenzy?.round?.players.slice(1) ?? []) bot.alive = false;
+  });
+  await expect(page.locator('#status')).toContainText('You wins the round!');
+  const celebration = () => page.evaluate(() => window.fuseFrenzy?.round?.celebration?.name);
+  expect(await celebration()).toBeNull();
+  await expect(page.locator('#start')).toBeDisabled();
+
+  // Held like a person's tap: the sim reads directions held at each 60 Hz tick.
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(150);
+  await page.keyboard.up('KeyW');
+  await expect.poll(celebration).toBe('shush');
+  await expect
+    .poll(() => page.evaluate(() => [...(window.fuseFrenzy?.sounds ?? [])]))
+    .toContain('celebration');
+  await expect(page.locator('#start')).toBeDisabled();
+  await expect(page.locator('#start')).toBeEnabled({ timeout: 5000 });
+  await page.click('#start');
+  expect(await page.evaluate(() => window.fuseFrenzy?.round?.over)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test('a room uses the options chosen when it was created, and guests see them', async ({ context }) => {
   await context.addInitScript(installLocalRelay);
   const errors: string[] = [];
