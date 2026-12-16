@@ -77,8 +77,9 @@ function releaseAllDirections(): void {
 /**
  * Wire up keyboard and touch controls.
  * @param getMode Returns the current mode; keys are ignored while it is null (menu).
+ * @param onToggleMute Called when M is pressed during play.
  */
-export function bindInputHandlers(getMode: () => Mode | null): void {
+export function bindInputHandlers(getMode: () => Mode | null, onToggleMute: () => void): void {
   function handleKey(event: KeyboardEvent, isDown: boolean): void {
     const mode = getMode();
     if (!mode || (event.target instanceof HTMLElement && event.target.tagName === 'INPUT')) return;
@@ -95,6 +96,8 @@ export function bindInputHandlers(getMode: () => Mode | null): void {
       if (isFreshPress) pressBomb(0);
     } else if (event.code === 'Enter' || event.code === 'NumpadEnter') {
       if (isFreshPress) pressBomb(arrowsSlot);
+    } else if (event.code === 'KeyM' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (isFreshPress) onToggleMute(); // with a modifier it's a browser or system shortcut: leave it alone
     } else return;
 
     event.preventDefault();

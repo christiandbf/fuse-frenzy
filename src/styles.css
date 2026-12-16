@@ -55,6 +55,13 @@ button:disabled {
   cursor: default;
 }
 
+#mute {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 6px 10px;
+}
+
 input {
   width: 150px;
   text-align: center;

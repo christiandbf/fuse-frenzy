@@ -34,25 +34,28 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 
 ## Files
 
-| File                    | What it does                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `index.html`            | Markup: menu, canvas, touch pad. Loads `src/main.ts`.                                            |
-| `src/styles.css`        | Layout and touch pad.                                                                            |
-| `src/config.ts`         | Constants and their types: board size, tiles, directions, colours, game tuning (`RULES`), modes. |
-| `src/types.ts`          | Shared shapes: `Round`, `Player`, `Bomb`, `Intent`, `WireSnapshot`, `SnapshotView`.              |
-| `src/sim/board.ts`      | Board queries (`blastTiles`, `isWalkable`…), `placeBomb`, sudden-death order. No DOM.            |
-| `src/sim/simulation.ts` | Game rules: `createRound`, `simulateStep`, `encodeSnapshot`. No DOM.                             |
-| `src/sim/bot.ts`        | Bot AI (`chooseBotMove`). No DOM.                                                                |
-| `src/net/online.ts`     | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.  |
-| `src/net/peer.ts`       | One WebRTC connection: state and control data channels, heartbeat.                               |
-| `src/net/relays.ts`     | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                    |
-| `src/ui/input.ts`       | Keyboard and touch controls for the two local players.                                           |
-| `src/ui/render.ts`      | Canvas drawing from a decoded snapshot.                                                          |
-| `src/main.ts`           | Menus, HUD, sessions, the simulation loop and the render loop.                                   |
-| `tests/unit/`           | Vitest tests.                                                                                    |
-| `tests/e2e/`            | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                 |
-| `GLOSSARY.md`           | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Seat.                              |
-| `docs/adr/`             | Architecture decisions.                                                                          |
+| File                     | What it does                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `index.html`             | Markup: menu, canvas, touch pad, mute button. Loads `src/main.ts`.                                                   |
+| `src/styles.css`         | Layout, touch pad and mute button.                                                                                   |
+| `src/config.ts`          | Constants and their types: board size, tiles, directions, colours, game tuning (`RULES`), modes.                     |
+| `src/types.ts`           | Shared shapes: `Round`, `Player`, `Bomb`, `Intent`, `WireSnapshot`, `SnapshotView`.                                  |
+| `src/sim/board.ts`       | Board queries (`blastTiles`, `isWalkable`…), `placeBomb`, sudden-death order. No DOM.                                |
+| `src/sim/simulation.ts`  | Game rules: `createRound`, `simulateStep`, `encodeSnapshot`. No DOM.                                                 |
+| `src/sim/bot.ts`         | Bot AI (`chooseBotMove`). No DOM.                                                                                    |
+| `src/net/online.ts`      | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.                      |
+| `src/net/peer.ts`        | One WebRTC connection: state and control data channels, heartbeat.                                                   |
+| `src/net/relays.ts`      | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                                        |
+| `src/ui/input.ts`        | Keyboard and touch controls for the two local players, and `M` to mute during play.                                  |
+| `src/ui/render.ts`       | Canvas drawing from a decoded snapshot.                                                                              |
+| `src/ui/sound-events.ts` | Which sounds play: compares the last two decoded snapshots (steps, bombs, explosions, power-ups collected…).         |
+| `src/ui/audio.ts`        | Sound effects synthesised with Web Audio, and the mute setting.                                                      |
+| `src/ui/menu-sounds.ts`  | Button hover/Tab and click sounds, the 🔊 mute button, and unlocking audio on the first gesture.                     |
+| `src/main.ts`            | Menus, HUD, sessions, the simulation loop and the render loop.                                                       |
+| `tests/unit/`            | Vitest tests.                                                                                                        |
+| `tests/e2e/`             | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                                     |
+| `GLOSSARY.md`            | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Seat, Idle robot, Bomb, Flame, Power-up, Sudden death. |
+| `docs/adr/`              | Architecture decisions.                                                                                              |
 
 To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULES` in `src/config.ts`.
 
@@ -66,7 +69,8 @@ To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULE
 - **Grid model.** Tiles: `#` wall, `+` crate, `.` floor, `B/R/S` power-ups (bomb count, range, speed). Players move from tile to tile with interpolation (`movePlayer`).
 - **Bots.** `chooseBotMove` uses breadth-first search to escape danger, collect power-ups, or reach a bomb spot with a safe retreat.
 - **Sudden death.** After 90 s walls close in along `SUDDEN_DEATH_TILES`.
-- **Test hooks.** `window.fuseFrenzy` exposes the live `round`, `wins` and `roomCode` (read-only) for E2E tests and the console. E2E tests set `window.fuseFrenzyNet` before the page loads to swap the public relays and ICE servers for a local stand-in (see `src/net/online.ts`).
+- **Sound.** Game sounds come from comparing consecutive decoded snapshots (`soundEvents`), so every mode hears the same events with nothing added to the snapshot. Sounds are synthesised in code (no audio files) and unlock on the first click or key press; the mute choice is saved in `localStorage`.
+- **Test hooks.** `window.fuseFrenzy` exposes the live `round`, `wins`, `roomCode` and the latest `sounds` events (read-only) for E2E tests and the console. E2E tests set `window.fuseFrenzyNet` before the page loads to swap the public relays and ICE servers for a local stand-in (see `src/net/online.ts`).
 
 ## Online protocol
 

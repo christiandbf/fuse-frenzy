@@ -20,7 +20,7 @@ These hold the design together; the checks catch only some of them.
 - **One render path.** Every mode draws via `encodeSnapshot` → `decodeSnapshot` → `drawFrame`. A new piece of visible state goes into the snapshot, and the snapshot stays under ~1 KiB so it fits one network packet (~400 bytes today): it travels on a channel that never resends, so a split message is lost whole if any piece is.
 - **Untrusted peers.** Everything from the network is validated: handshakes in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`. Player names reach the page only as text (`textContent`, canvas `fillText`).
 - **Single self-contained file.** The build is one `dist/index.html` that runs from `file://`: zero runtime dependencies, no fetched assets or fonts. Its only network use is online play.
-- **Test hooks.** E2E tests read `window.fuseFrenzy` (`round`, `wins`, `roomCode`), and swap the public relays for a local stand-in through `window.fuseFrenzyNet`; keep both shapes when refactoring.
+- **Test hooks.** E2E tests read `window.fuseFrenzy` (`round`, `wins`, `roomCode`, `sounds`), and swap the public relays for a local stand-in through `window.fuseFrenzyNet`; keep both shapes when refactoring.
 
 ## Repo conventions
 
