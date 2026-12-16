@@ -17,8 +17,11 @@ import {
   sanitizeName,
 } from './config';
 import {
+  type ConnectionDiagnostics,
   createRoom,
   currentRoomCode,
+  formatDiagnostics,
+  guestDiagnostics,
   guestStatus,
   hostSnapshot,
   isInRoom,
@@ -228,12 +231,19 @@ function statusMessage(view: SnapshotView | null): string {
         return `Looking for the host of room ${roomCode}…`;
       case 'connecting':
         return 'Found the host. Connecting…';
+      case 'retrying':
+        return "Couldn't connect to the host yet. Connecting again…";
       case 'no-relays':
         return NO_RELAYS;
       case 'no-host':
         return `No host found for ${roomCode}. Check the code, and that you both have the latest version of the page.`;
-      case 'unreachable':
-        return "Couldn't connect to the host directly: one of your networks blocks peer-to-peer connections.";
+      case 'unreachable': {
+        const diagnostics = guestDiagnostics();
+        const detail = diagnostics ? ` (${formatDiagnostics(diagnostics)})` : '';
+        return `Couldn't connect to the host directly: one of your networks blocks peer-to-peer connections. Try another network (a phone hotspot often works).${detail}`;
+      }
+      case 'rejected':
+        return "The host couldn't use your connection details. Try turning off a VPN, or another network.";
       case 'full':
         return `Room ${roomCode} is full. Waiting for a free seat…`;
       case 'host-left':
@@ -364,6 +374,8 @@ declare global {
       readonly roomCode: string;
       /** The latest sound events, oldest first, whether or not sound is on. */
       readonly sounds: readonly SoundEventKind[];
+      /** Why this Guest's last direct connection attempt failed, or null. */
+      readonly diagnostics: ConnectionDiagnostics | null;
     };
   }
 }
@@ -379,5 +391,8 @@ window.fuseFrenzy = {
   },
   get sounds() {
     return recentSounds;
+  },
+  get diagnostics() {
+    return guestDiagnostics();
   },
 };
