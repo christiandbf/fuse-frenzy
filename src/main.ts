@@ -36,6 +36,7 @@ import {
 } from './net/online';
 import { createRound, encodeSnapshot, simulateStep } from './sim/simulation';
 import type { Player, Round, Seat, SnapshotView, WireSnapshot } from './types';
+import { playSoundEvents } from './ui/audio';
 import {
   bindInputHandlers,
   currentDirection,
@@ -45,7 +46,9 @@ import {
   resetLocalBombPresses,
   setLocalInputListener,
 } from './ui/input';
+import { bindMenuSounds } from './ui/menu-sounds';
 import { decodeSnapshot, drawFrame, initRenderer, resetDisplayPositions } from './ui/render';
+import { type SoundEventKind, soundEvents } from './ui/sound-events';
 
 function $<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -56,6 +59,12 @@ function $<T extends HTMLElement = HTMLElement>(id: string): T {
 let mode: Mode | null = null; // null while the menu is shown
 let round: Round | null = null; // the round in progress (host and local modes only)
 let wins = [0, 0, 0, 0]; // rounds won per seat this session
+let lastView: SnapshotView | null = null; // the snapshot drawn last frame, to hear what changed
+const recentSounds: SoundEventKind[] = []; // for end-to-end tests
+const MAX_RECENT_SOUNDS = 100;
+/** A longer gap between frames means the tab was hidden or the menu was shown: what happened meanwhile isn't replayed. */
+const MAX_SOUND_GAP_MS = 250;
+let lastSoundsAt = 0;
 
 /* ---------- sessions ---------- */
 
@@ -69,6 +78,7 @@ function showMenu(): void {
   leaveRoom();
   mode = null;
   round = null;
+  lastView = null;
   resetDisplayPositions();
   $('menu').hidden = false;
   $('game').hidden = true;
@@ -198,6 +208,10 @@ function updateHud(view: SnapshotView | null): void {
   updateScoreboard(view);
 }
 
+/** A guest's own seat in the view, or -1 while they are a Spectator. */
+const guestSeat = (view: SnapshotView): number =>
+  view.players.findIndex(player => player.peerId === myPeerId());
+
 function statusMessage(view: SnapshotView | null): string {
   const roomCode = currentRoomCode();
   if (mode === MODE.HOST) {
@@ -231,8 +245,8 @@ function statusMessage(view: SnapshotView | null): string {
     }
     if (!view) return `In room ${roomCode}. Waiting for the host to start…`;
     if (view.message) return view.message;
-    const mySeat = view.players.findIndex(player => player.peerId === myPeerId());
-    return mySeat >= 0 ? `You are ${PLAYER_COLOR_NAMES[mySeat]}` : 'Watching: you join next round';
+    const seat = guestSeat(view);
+    return seat >= 0 ? `You are ${PLAYER_COLOR_NAMES[seat]}` : 'Watching: you join next round';
   }
 
   if (round?.over) return round.message;
@@ -261,6 +275,25 @@ function updateScoreboard(view: SnapshotView | null): void {
 
 /* ---------- render loop ---------- */
 
+/** Seats played on this device: their steps are heard, their bombs and collected power-ups are louder. */
+function ownSeats(view: SnapshotView): number[] {
+  if (mode !== MODE.GUEST) return mode === MODE.DUO ? [0, 1] : [0]; // local players are seated first
+  const seat = guestSeat(view);
+  return seat >= 0 ? [seat] : [];
+}
+
+function playSounds(view: SnapshotView | null, now: number): void {
+  const afterGap = now - lastSoundsAt > MAX_SOUND_GAP_MS;
+  lastSoundsAt = now;
+  const allEvents = soundEvents(lastView, view, view ? ownSeats(view) : []);
+  // After a gap only the countdown can sound, and only for a number not yet heard.
+  const events = afterGap ? allEvents.filter(event => event.kind === 'countdown') : allEvents;
+  lastView = view;
+  playSoundEvents(events);
+  for (const event of events) recentSounds.push(event.kind);
+  recentSounds.splice(0, recentSounds.length - MAX_RECENT_SOUNDS);
+}
+
 /** The snapshot to show this frame: our own round, or the host's latest. */
 function currentWireSnapshot(): WireSnapshot | null {
   if (mode === MODE.GUEST) return hostSnapshot();
@@ -269,8 +302,9 @@ function currentWireSnapshot(): WireSnapshot | null {
 
 function frame(now: number): void {
   if (mode) {
+    let view: SnapshotView | null = null;
     try {
-      const view = decodeSnapshot(currentWireSnapshot());
+      view = decodeSnapshot(currentWireSnapshot());
       updateHud(view);
       const isGuest = mode === MODE.GUEST;
       drawFrame(view, now / 1000, {
@@ -280,6 +314,11 @@ function frame(now: number): void {
     } catch {
       $('status').textContent = 'Received bad data from the room.';
     }
+    try {
+      playSounds(view, now);
+    } catch (error) {
+      console.error(error); // a sound problem must not stop the game or blame the room
+    }
   }
   requestAnimationFrame(frame);
 }
@@ -287,6 +326,7 @@ function frame(now: number): void {
 /* ---------- startup ---------- */
 
 initRenderer($<HTMLCanvasElement>('c'));
+const toggleMute = bindMenuSounds($<HTMLButtonElement>('mute'));
 
 $('solo').onclick = () => beginLocalSession(MODE.SOLO);
 $('duo').onclick = () => beginLocalSession(MODE.DUO);
@@ -303,7 +343,7 @@ window.addEventListener('pagehide', () => leaveRoom());
 setLocalInputListener(() => {
   if (mode === MODE.GUEST) publishInput(currentDirection(0), localBombPresses(0));
 });
-bindInputHandlers(() => mode);
+bindInputHandlers(() => mode, toggleMute);
 
 if (onlineSupported()) {
   setOnlineButtonsEnabled(true);
@@ -322,6 +362,8 @@ declare global {
       readonly round: Round | null;
       readonly wins: readonly number[];
       readonly roomCode: string;
+      /** The latest sound events, oldest first, whether or not sound is on. */
+      readonly sounds: readonly SoundEventKind[];
     };
   }
 }
@@ -334,5 +376,8 @@ window.fuseFrenzy = {
   },
   get roomCode() {
     return currentRoomCode();
+  },
+  get sounds() {
+    return recentSounds;
   },
 };

@@ -225,5 +225,9 @@ test('solo mode starts a round against three bots', async ({ page }) => {
   await expect(page.locator('#score span')).toHaveCount(4);
   await page.waitForTimeout(3000); // countdown plus a second of bot play
   expect(await page.evaluate(() => window.fuseFrenzy?.round?.time ?? 0)).toBeGreaterThan(0);
+  const sounds = () => page.evaluate(() => [...(window.fuseFrenzy?.sounds ?? [])]);
+  expect(await sounds()).toContain('countdown');
+  // Bots break crates within seconds, and each bomb is heard going down and going off.
+  await expect.poll(sounds, { timeout: 15_000 }).toEqual(expect.arrayContaining(['bomb', 'explosion']));
   expect(errors).toEqual([]);
 });
