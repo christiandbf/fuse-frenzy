@@ -18,17 +18,17 @@ Open it straight from disk (`file://`) or host it anywhere static. CI publishes 
 
 ## Scripts
 
-| Script                            | What it does                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------- |
-| `npm run dev`                     | Vite dev server with hot module reload                                          |
-| `npm run build`                   | Typecheck, then build `dist/index.html`                                         |
-| `npm run typecheck`               | `tsc` on the whole project, plus `tsconfig.sim.json` (see Architecture)         |
-| `npm run lint` / `npm run format` | Biome: check / fix formatting, lint and import order                            |
-| `npm test`                        | Vitest unit tests for the simulation and bots (headless, ~7 s)                  |
-| `npm run test:soak`               | Adds a 200-round all-bot soak test (~1 min)                                     |
-| `npm run test:e2e`                | Playwright: builds, serves, plays online rooms (local relay stand-in) and solo  |
-| `npm run test:e2e:live`           | Playwright: a host and guest connect through the real public relays (not in CI) |
-| `npm run check`                   | typecheck + lint + unit tests                                                   |
+| Script                            | What it does                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `npm run dev`                     | Vite dev server with hot module reload                                         |
+| `npm run build`                   | Typecheck, then build `dist/index.html`                                        |
+| `npm run typecheck`               | `tsc` on the whole project, plus `tsconfig.sim.json` (see Architecture)        |
+| `npm run lint` / `npm run format` | Biome: check / fix formatting, lint and import order                           |
+| `npm test`                        | Vitest unit tests for the simulation and bots (headless, ~7 s)                 |
+| `npm run test:soak`               | Adds a 200-round all-bot soak test (~1 min)                                    |
+| `npm run test:e2e`                | Playwright: builds, serves, plays online rooms (local relay stand-in) and solo |
+| `npm run test:e2e:live`           | Playwright: a host and guest connect via the real relays, and TURN if set      |
+| `npm run check`                   | typecheck + lint + unit tests                                                  |
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on every push and PR, uploads `dist/index.html`, and deploys it to GitHub Pages from `main`.
 
@@ -76,11 +76,11 @@ To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULE
 
 ## Online protocol
 
-No game server. The Host and each Guest connect directly over WebRTC; free public relays carry only the handshake. Why: `docs/adr/0001-serverless-webrtc-online-play.md`. Details are in the header comments of `src/net/`.
+No game server. The Host and each Guest connect directly over WebRTC; free public relays carry only the handshake, and a TURN server forwards game traffic only for pairs that can't connect directly. Why: `docs/adr/0001-serverless-webrtc-online-play.md` and `docs/adr/0002-turn-from-metered-open-relay.md`. Details are in the header comments of `src/net/`.
 
 - **Finding each other.** From the Room code, both sides derive a relay room name (SHA-256) and an AES-GCM key (PBKDF2). The Guest broadcasts an encrypted `{k:'join', id, n:name, sdp}` on every relay in `ONLINE.relays` (2 MQTT brokers and 2 WebTorrent trackers) until the Host answers `{k:'answer', sdp}`; while it answers `{k:'full'}`, the Guest keeps asking. An offer the Host can't use (over 12000 characters, or malformed) gets `{k:'rejected'}`. A new Host first checks with `{k:'probe'}` that no other Host has its code.
 - **Connecting.** STUN servers in `ONLINE.iceServers` find public addresses. Each side gathers its addresses until done, 500 ms after the first public one, or 6 s at most, then sends one description (no trickle). If the direct connection fails, the Guest tries once more with a fresh offer, then shows why: how many local, public and relay addresses each side offered, and how ICE ended (`src/net/diagnostics.ts`; also logged to the console on both sides and exposed as `window.fuseFrenzy.diagnostics`).
-- **TURN.** None by default, so networks that block direct connections fail with that message. To add one, build with `TURN_URLS` (comma-separated), `TURN_USERNAME` and `TURN_CREDENTIAL` set; CI passes them from repo secrets of the same names when they exist. Those credentials are readable by anyone who opens the page.
+- **TURN.** For networks that block direct connections, the published build relays through Metered Open Relay's free plan (`docs/adr/0002-turn-from-metered-open-relay.md`). It's set when building, with `TURN_URLS` (comma-separated), `TURN_USERNAME` and `TURN_CREDENTIAL`; CI passes them from repo secrets of the same names. A build without them has no TURN. The credentials are readable by anyone who opens the page; once the monthly quota is used up, relayed pairs fail again until the next month.
 - **Playing.** Two data channels per Guest. _State_ (unordered, never resent): the Host's `{q:seq, s:snapshot}` about every 60 ms (~400 bytes; keys documented on `encodeSnapshot`) and the Guest's `{q:seq, d:direction 0-4, b:bomb counter}`, resent every 100 ms. _Control_ (reliable): `{t:'bye'}` when leaving. A heartbeat drops a silent peer after 4 s.
 - **Rooms.** Up to 3 Guests, seated in the order they connected; a 4th is told the room is full and keeps asking until another Guest leaves. A Guest who joins mid-round is a Spectator until the next round. A Guest who drops mid-round leaves an Idle robot (it stands still, doesn't count toward the last one standing, can't win) until the round ends, and is told to join again. When the Host leaves, the Room ends.
 - **Untrusted input.** Handshakes are checked in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`; names are only ever rendered as text.
@@ -93,6 +93,6 @@ No game server. The Host and each Guest connect directly over WebRTC; free publi
 - Snapshot state is sent in full each tick, with no delta compression.
 - About 15-25% of all-bot rounds end in a draw during sudden death.
 - The innermost sudden-death row lists two tiles twice (harmless: they just become walls again).
-- Some network pairs (symmetric NAT, carrier-grade NAT on mobile data, strict corporate Wi-Fi) can't connect without a TURN server, which isn't configured by default. The failure message shows the address counts for both sides: "public 0" on a side means its STUN lookup failed, while public addresses on both sides plus "ICE failed" or "timed out" usually means a NAT that needs TURN.
+- Some network pairs (symmetric NAT, carrier-grade NAT on mobile data, strict corporate Wi-Fi) only connect through TURN, which is limited to the free plan's monthly quota and is absent from builds without the `TURN_*` settings. The failure message shows the address counts for both sides: "public 0" on a side means its STUN lookup failed; "relay 0" on a side means it got no TURN address (no TURN configured, quota used up, or TURN blocked), and pairs with no relay address can only connect directly.
 - The public relays are best-effort services. If all four are down, nobody can join (games in progress continue). `npm run test:e2e:live` checks them.
 - The Room code is short, so handshake encryption only deters casual snooping; game traffic itself is always encrypted by WebRTC.
