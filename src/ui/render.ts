@@ -24,6 +24,8 @@ import type { SnapshotView, WireSnapshot } from '../types';
 
 const HALF_TILE = TILE_SIZE / 2;
 
+// src/icon.svg (the tab icon) copies the grass and bomb colours and drawBomb's
+// shape at 0.8 scale: update it when restyling the bomb.
 const COLORS = {
   grass: '#2f6b52',
   grassAlt: '#347559',

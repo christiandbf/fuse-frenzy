@@ -231,3 +231,8 @@ test('solo mode starts a round against three bots', async ({ page }) => {
   await expect.poll(sounds, { timeout: 15_000 }).toEqual(expect.arrayContaining(['bomb', 'explosion']));
   expect(errors).toEqual([]);
 });
+
+test('the tab icon is inlined into the page as a data: URL, not fetched', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /^data:image\/svg\+xml,/);
+});
