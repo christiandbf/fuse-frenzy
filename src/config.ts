@@ -109,6 +109,9 @@ export interface IceServer {
   credential?: string;
 }
 
+/** TURN servers given when building (vite.config.ts): none by default. */
+declare const __TURN_SERVERS__: IceServer[];
+
 export const ONLINE = {
   /** Bump when the wire format changes: rooms of different versions never see each other. */
   protocolVersion: 1,
@@ -127,12 +130,15 @@ export const ONLINE = {
   ],
   /**
    * STUN finds each browser's public address. To connect networks that block
-   * direct connections, add your own TURN server here:
+   * direct connections, add a TURN server: either here,
    * { urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }
+   * or when building, with TURN_URLS (comma-separated), TURN_USERNAME and
+   * TURN_CREDENTIAL (see vite.config.ts). The default build has none.
    */
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    ...__TURN_SERVERS__,
   ] as IceServer[],
 
   snapshotIntervalMs: 60,
@@ -148,8 +154,14 @@ export const ONLINE = {
   hostSearchTimeoutMs: 10_000,
   /** After the Host answers, the direct connection must open within this long. */
   connectTimeoutMs: 12_000,
-  /** Gathering network candidates for a handshake stops after this long. */
-  iceGatherTimeoutMs: 3000,
+  /**
+   * Gathering network candidates for a handshake stops after this long at most,
+   * or this long after the first public (STUN) address, whichever is sooner.
+   */
+  iceGatherTimeoutMs: 6000,
+  iceGatherAfterPublicMs: 500,
+  /** A Guest tries the direct connection this many times, with a fresh offer each time. */
+  connectAttempts: 2,
   /** Peers ping each other this often, and drop a peer that has been silent for the timeout. */
   heartbeatMs: 1000,
   heartbeatTimeoutMs: 4000,

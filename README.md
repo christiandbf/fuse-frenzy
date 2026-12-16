@@ -46,6 +46,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 | `src/sim/bot.ts`         | Bot AI (`chooseBotMove`). No DOM.                                                                                    |
 | `src/net/online.ts`      | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.                      |
 | `src/net/peer.ts`        | One WebRTC connection: state and control data channels, heartbeat.                                                   |
+| `src/net/diagnostics.ts` | Why a Guest's direct connection failed: candidate counts from both descriptions, as one line for the status bar.     |
 | `src/net/relays.ts`      | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                                        |
 | `src/ui/input.ts`        | Keyboard and touch controls for the two local players, and `M` to mute during play.                                  |
 | `src/ui/render.ts`       | Canvas drawing from a decoded snapshot.                                                                              |
@@ -77,8 +78,9 @@ To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULE
 
 No game server. The Host and each Guest connect directly over WebRTC; free public relays carry only the handshake. Why: `docs/adr/0001-serverless-webrtc-online-play.md`. Details are in the header comments of `src/net/`.
 
-- **Finding each other.** From the Room code, both sides derive a relay room name (SHA-256) and an AES-GCM key (PBKDF2). The Guest broadcasts an encrypted `{k:'join', id, n:name, sdp}` on every relay in `ONLINE.relays` (2 MQTT brokers and 2 WebTorrent trackers) until the Host answers `{k:'answer', sdp}`; while it answers `{k:'full'}`, the Guest keeps asking. A new Host first checks with `{k:'probe'}` that no other Host has its code.
-- **Connecting.** STUN servers in `ONLINE.iceServers` find public addresses. There is no TURN server by default, so networks that block direct connections fail with a clear message; add your own TURN server to `ONLINE.iceServers` to fix that.
+- **Finding each other.** From the Room code, both sides derive a relay room name (SHA-256) and an AES-GCM key (PBKDF2). The Guest broadcasts an encrypted `{k:'join', id, n:name, sdp}` on every relay in `ONLINE.relays` (2 MQTT brokers and 2 WebTorrent trackers) until the Host answers `{k:'answer', sdp}`; while it answers `{k:'full'}`, the Guest keeps asking. An offer the Host can't use (over 12000 characters, or malformed) gets `{k:'rejected'}`. A new Host first checks with `{k:'probe'}` that no other Host has its code.
+- **Connecting.** STUN servers in `ONLINE.iceServers` find public addresses. Each side gathers its addresses until done, 500 ms after the first public one, or 6 s at most, then sends one description (no trickle). If the direct connection fails, the Guest tries once more with a fresh offer, then shows why: how many local, public and relay addresses each side offered, and how ICE ended (`src/net/diagnostics.ts`; also logged to the console on both sides and exposed as `window.fuseFrenzy.diagnostics`).
+- **TURN.** None by default, so networks that block direct connections fail with that message. To add one, build with `TURN_URLS` (comma-separated), `TURN_USERNAME` and `TURN_CREDENTIAL` set; CI passes them from repo secrets of the same names when they exist. Those credentials are readable by anyone who opens the page.
 - **Playing.** Two data channels per Guest. _State_ (unordered, never resent): the Host's `{q:seq, s:snapshot}` about every 60 ms (~400 bytes; keys documented on `encodeSnapshot`) and the Guest's `{q:seq, d:direction 0-4, b:bomb counter}`, resent every 100 ms. _Control_ (reliable): `{t:'bye'}` when leaving. A heartbeat drops a silent peer after 4 s.
 - **Rooms.** Up to 3 Guests, seated in the order they connected; a 4th is told the room is full and keeps asking until another Guest leaves. A Guest who joins mid-round is a Spectator until the next round. A Guest who drops mid-round leaves an Idle robot (it stands still, doesn't count toward the last one standing, can't win) until the round ends, and is told to join again. When the Host leaves, the Room ends.
 - **Untrusted input.** Handshakes are checked in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`; names are only ever rendered as text.
@@ -91,6 +93,6 @@ No game server. The Host and each Guest connect directly over WebRTC; free publi
 - Snapshot state is sent in full each tick, with no delta compression.
 - About 15-25% of all-bot rounds end in a draw during sudden death.
 - The innermost sudden-death row lists two tiles twice (harmless: they just become walls again).
-- Some network pairs (symmetric NAT, strict corporate Wi-Fi) can't connect without a TURN server, which isn't configured by default.
+- Some network pairs (symmetric NAT, carrier-grade NAT on mobile data, strict corporate Wi-Fi) can't connect without a TURN server, which isn't configured by default. The failure message shows the address counts for both sides: "public 0" on a side means its STUN lookup failed, while public addresses on both sides plus "ICE failed" or "timed out" usually means a NAT that needs TURN.
 - The public relays are best-effort services. If all four are down, nobody can join (games in progress continue). `npm run test:e2e:live` checks them.
 - The Room code is short, so handshake encryption only deters casual snooping; game traffic itself is always encrypted by WebRTC.

@@ -10,8 +10,14 @@
  *      repeating it until the Host replies {k:'answer', sdp}. While the Host
  *      replies {k:'full'}, the Guest keeps asking (with a fresh request id, as
  *      the Host caches replies by id) until another Guest leaves.
+ *      If the Host can't use the offer (too long, malformed) it replies
+ *      {k:'rejected'}; older Guests ignore that and time out as before.
  *   3. Host and Guest then talk directly over WebRTC (peer.ts) and the Guest
  *      leaves the relays. The Host stays on them so others can still join.
+ *      If the direct connection fails, the Guest tries ONLINE.connectAttempts
+ *      times in all, each with a fresh offer, Guest id and request id (the Host
+ *      may still hold the old id for a moment), then reports why it failed
+ *      (diagnostics.ts).
  *   A new Host first broadcasts {k:'probe'}; a Host already using that code
  *   replies {k:'taken'} and the new Host picks another code.
  *
@@ -24,6 +30,12 @@
 
 import { DIRECTION, type IceServer, isDirection, MAX_NAME_LENGTH, MAX_PLAYERS, ONLINE } from '../config';
 import type { Intent, WireSnapshot } from '../types';
+import {
+  type ConnectionDiagnostics,
+  countCandidates,
+  type FailureReason,
+  formatDiagnostics,
+} from './diagnostics';
 import { answerLink, MAX_MESSAGE_LENGTH, offerLink, type PeerLink } from './peer';
 import { REQUEST_ID_LENGTH, type Relay, type RelayFactory, randomId, relayFor } from './relays';
 
@@ -38,16 +50,19 @@ declare global {
 export type GuestStatus =
   | 'searching' // asking the relays for the Host
   | 'connecting' // the Host answered; opening the direct connection
+  | 'retrying' // the direct connection failed; asking the Host again with a fresh offer
   | 'connected'
   | 'no-relays' // no relay could be reached
   | 'no-host' // nobody answered for this code
   | 'unreachable' // the Host answered, but no direct connection could be made
+  | 'rejected' // the Host could not use our offer
   | 'full' // the Room is full: still asking, in case another Guest leaves
   | 'host-left' // the Host said goodbye, or stopped answering while we waited for room
   | 'lost'; // the direct connection died without a goodbye
 
 /** Still asking the relays for the Host. */
-const isAsking = (status: GuestStatus): boolean => status === 'searching' || status === 'full';
+const isAsking = (status: GuestStatus): boolean =>
+  status === 'searching' || status === 'full' || status === 'retrying';
 /** Not ended yet: asking, connecting or connected. */
 const isLive = (status: GuestStatus): boolean =>
   isAsking(status) || status === 'connecting' || status === 'connected';
@@ -95,13 +110,26 @@ interface GuestRoom {
   role: 'guest';
   code: string;
   key: CryptoKey;
+  /** As the player typed it; the Host trims it. */
+  name: string;
   relays: Relay[];
+  /** Fresh for each attempt, since the Host may still hold the last one. */
   id: string;
   status: GuestStatus;
+  /** Counted from 1; each has its own offer, link and request. */
+  attempt: number;
   requestId: string;
+  /** The sealed join request; empty while the offer is being prepared. */
+  request: string;
+  /** When the request was ready, for the relay timeout. */
+  requestReadyAt: number;
   link: PeerLink | null;
   accept: ((answer: string) => Promise<void>) | null;
   answered: boolean;
+  offer: string;
+  answer: string;
+  /** Why the last attempt failed, if one did. */
+  diagnostics: ConnectionDiagnostics | null;
   /** When the search timeout started: the first relay opening, then each "full" reply. 0 before that. */
   searchingSince: number;
   timers: ReturnType<typeof setInterval>[];
@@ -138,9 +166,11 @@ export const isValidRoomCode = (code: string): boolean => ROOM_CODE_PATTERN.test
 
 const utf8 = new TextEncoder();
 const GUEST_ID = /^[a-z0-9]{16}$/;
-const MAX_SDP_LENGTH = 8000;
+/** Room for machines with many network interfaces; a sealed join still fits MAX_MESSAGE_LENGTH. */
+export const MAX_SDP_LENGTH = 12_000;
 
-async function roomSecrets(code: string): Promise<{ relayRoom: string; key: CryptoKey }> {
+/** Exported for tests. */
+export async function roomSecrets(code: string): Promise<{ relayRoom: string; key: CryptoKey }> {
   const base = `fuse-frenzy/v${ONLINE.protocolVersion}/${code}`;
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8.encode(`${base}/room`)));
   const relayRoom = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -163,8 +193,8 @@ async function transform(
   return new Uint8Array(await new Response(output).arrayBuffer());
 }
 
-/** JSON -> deflate -> AES-GCM -> base64 (iv first). */
-async function seal(key: CryptoKey, message: object): Promise<string> {
+/** JSON -> deflate -> AES-GCM -> base64 (iv first). Exported for tests. */
+export async function seal(key: CryptoKey, message: object): Promise<string> {
   const plain = await transform(utf8.encode(JSON.stringify(message)), new CompressionStream('deflate-raw'));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
@@ -173,8 +203,8 @@ async function seal(key: CryptoKey, message: object): Promise<string> {
   return btoa(binary);
 }
 
-/** The message, or null if it isn't for this Room (wrong code, tampered or garbage). */
-async function unseal(key: CryptoKey, text: string): Promise<Record<string, unknown> | null> {
+/** The message, or null if it isn't for this Room (wrong code, tampered or garbage). Exported for tests. */
+export async function unseal(key: CryptoKey, text: string): Promise<Record<string, unknown> | null> {
   try {
     if (text.length > MAX_MESSAGE_LENGTH) return null;
     const bytes = Uint8Array.from(atob(text), char => char.charCodeAt(0));
@@ -298,7 +328,11 @@ async function answerRequest(host: HostRoom, data: string): Promise<string | nul
 
   const { id, n: name, sdp } = message;
   if (typeof id !== 'string' || !GUEST_ID.test(id) || host.guests.has(id)) return null;
-  if (typeof sdp !== 'string' || sdp.length > MAX_SDP_LENGTH) return null;
+  if (typeof sdp !== 'string') return null;
+  if (sdp.length > MAX_SDP_LENGTH) {
+    console.warn(`[fuse-frenzy] rejected a join: offer is ${sdp.length} characters`);
+    return seal(host.key, { k: 'rejected' });
+  }
   if (host.guests.size >= MAX_PLAYERS - 1) return seal(host.key, { k: 'full' });
 
   const guest: ConnectedGuest = {
@@ -315,6 +349,7 @@ async function answerRequest(host: HostRoom, data: string): Promise<string | nul
     if (host.guests.get(id) === guest) host.guests.delete(id);
   };
 
+  let answerSdp = '';
   try {
     const { link, answer } = await answerLink(network().iceServers, sdp, {
       onOpen: () => {
@@ -330,8 +365,18 @@ async function answerRequest(host: HostRoom, data: string): Promise<string | nul
       onControl: text => {
         if (parse(text)?.t === 'bye') guest.link?.close();
       },
-      onClose: forget,
+      onClose: () => {
+        if (!guest.connectedAt && room === host) {
+          console.warn('[fuse-frenzy] a guest could not connect directly', {
+            iceState: guest.link?.iceState(),
+            guest: countCandidates(sdp),
+            host: countCandidates(answerSdp),
+          });
+        }
+        forget();
+      },
     });
+    answerSdp = answer;
     guest.link = link;
     if (room !== host) {
       link.close();
@@ -341,9 +386,11 @@ async function answerRequest(host: HostRoom, data: string): Promise<string | nul
       if (!link.isOpen()) link.close(); // the Guest never connected
     }, ONLINE.connectTimeoutMs);
     return seal(host.key, { k: 'answer', sdp: answer });
-  } catch {
+  } catch (error) {
     forget();
-    return null;
+    if (room !== host) return null;
+    console.warn('[fuse-frenzy] rejected a join: unusable offer', error);
+    return seal(host.key, { k: 'rejected' });
   }
 }
 
@@ -392,13 +439,20 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     role: 'guest',
     code,
     key,
+    name: playerName,
     relays: [],
-    id: randomId(16),
+    id: '',
     status: 'searching',
-    requestId: randomId(REQUEST_ID_LENGTH),
+    attempt: 0,
+    requestId: '',
+    request: '',
+    requestReadyAt: 0,
     link: null,
     accept: null,
     answered: false,
+    offer: '',
+    answer: '',
+    diagnostics: null,
     searchingSince: 0,
     timers: [],
     snapshot: null,
@@ -407,84 +461,147 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     input: { d: DIRECTION.NONE, b: 0 },
   };
   room = guest;
-  const { relays, iceServers } = network();
-  guest.relays = relays.map(open =>
+  guest.relays = network().relays.map(open =>
     open(relayRoom, { onReply: (rid, data) => onGuestReply(guest, rid, data) }),
   );
+  guest.timers.push(
+    setInterval(() => askHost(guest), ONLINE.joinRetryMs),
+    setInterval(() => sendInput(guest), ONLINE.inputResendMs),
+  );
+  await startAttempt(guest);
+}
 
-  const { link, offer, accept } = await offerLink(iceServers, {
+/** Prepares a fresh offer and join request, then starts asking the Host with them. */
+async function startAttempt(guest: GuestRoom): Promise<void> {
+  const attempt = ++guest.attempt;
+  /** This attempt is still the one in play: not superseded, left or ended. */
+  const current = () => room === guest && guest.attempt === attempt && isLive(guest.status);
+  Object.assign(guest, {
+    id: randomId(16),
+    requestId: randomId(REQUEST_ID_LENGTH),
+    request: '',
+    link: null,
+    accept: null,
+    answered: false,
+    offer: '',
+    answer: '',
+    searchingSince: 0,
+  });
+
+  const { link, offer, accept } = await offerLink(network().iceServers, {
     onOpen: () => {
-      if (room !== guest) return;
+      if (!current()) return;
       guest.status = 'connected';
+      guest.diagnostics = null;
       for (const relay of guest.relays) relay.close();
       guest.relays = [];
       sendInput(guest);
     },
     onState: text => {
       const message = parse(text);
-      if (!message || typeof message.q !== 'number' || message.q <= guest.snapshotSeq) return;
+      if (!current() || !message || typeof message.q !== 'number' || message.q <= guest.snapshotSeq) return;
       guest.snapshotSeq = message.q;
       guest.snapshot = (message.s ?? null) as WireSnapshot | null; // decodeSnapshot validates it
     },
     onControl: text => {
-      if (parse(text)?.t === 'bye') endGuest(guest, 'host-left');
+      if (current() && parse(text)?.t === 'bye') endGuest(guest, 'host-left');
     },
-    onClose: () => endGuest(guest, guest.status === 'connected' ? 'lost' : 'unreachable'),
+    onClose: () => {
+      if (!current()) return;
+      if (guest.status === 'connected') endGuest(guest, 'lost');
+      else connectFailed(guest, attempt);
+    },
   });
-  guest.link = link;
-  guest.accept = accept;
-  if (room !== guest) {
+  if (!current()) {
     link.close();
     return;
   }
+  guest.link = link;
+  guest.accept = accept;
+  guest.offer = offer;
 
-  const request = await seal(key, { k: 'join', id: guest.id, n: playerName, sdp: offer });
-  const startedAt = Date.now(); // after gathering candidates, so that doesn't eat into relayTimeoutMs
-  const ask = () => {
-    if (room !== guest || !isAsking(guest.status)) return;
-    const now = Date.now();
-    if (!guest.searchingSince && guest.relays.some(relay => relay.isOpen())) guest.searchingSince = now;
-    if (!guest.searchingSince && now - startedAt > ONLINE.relayTimeoutMs) endGuest(guest, 'no-relays');
-    else if (guest.searchingSince && now - guest.searchingSince > ONLINE.hostSearchTimeoutMs) {
-      // A Host that answered "full" and then went quiet has left.
-      endGuest(guest, guest.status === 'full' ? 'host-left' : 'no-host');
-    } else {
-      for (const relay of guest.relays) relay.request(guest.requestId, request);
-    }
-  };
-  ask();
-  guest.timers.push(
-    setInterval(ask, ONLINE.joinRetryMs),
-    setInterval(() => sendInput(guest), ONLINE.inputResendMs),
-  );
+  const request = await seal(guest.key, { k: 'join', id: guest.id, n: guest.name, sdp: offer });
+  if (!current()) return; // leaveRoom or endGuest closed the link
+  guest.request = request;
+  guest.requestReadyAt = Date.now(); // after gathering candidates, so that doesn't eat into relayTimeoutMs
+  askHost(guest);
+}
+
+/** Sends the join request on every relay, or gives up if nobody has answered for too long. */
+function askHost(guest: GuestRoom): void {
+  if (room !== guest || !isAsking(guest.status) || !guest.request) return;
+  const now = Date.now();
+  if (!guest.searchingSince && guest.relays.some(relay => relay.isOpen())) guest.searchingSince = now;
+  if (!guest.searchingSince && now - guest.requestReadyAt > ONLINE.relayTimeoutMs)
+    endGuest(guest, 'no-relays');
+  else if (guest.searchingSince && now - guest.searchingSince > ONLINE.hostSearchTimeoutMs) {
+    // A Host that answered "full" and then went quiet has left.
+    endGuest(guest, guest.status === 'full' ? 'host-left' : 'no-host');
+  } else {
+    for (const relay of guest.relays) relay.request(guest.requestId, guest.request);
+  }
 }
 
 async function onGuestReply(guest: GuestRoom, rid: string, data: string): Promise<void> {
   if (rid !== guest.requestId || guest.answered) return;
   const message = await unseal(guest.key, data);
-  if (!message || guest.answered || room !== guest) return;
+  if (!message || rid !== guest.requestId || guest.answered || room !== guest) return;
   if (!isAsking(guest.status)) return;
   if (message.k === 'full') {
     guest.status = 'full';
     guest.searchingSince = Date.now(); // the Host is there, so keep waiting
     guest.requestId = randomId(REQUEST_ID_LENGTH);
+  } else if (message.k === 'rejected') {
+    endGuest(guest, 'rejected');
   } else if (
     message.k === 'answer' &&
     typeof message.sdp === 'string' &&
     message.sdp.length <= MAX_SDP_LENGTH &&
     guest.accept
   ) {
+    const attempt = guest.attempt;
     guest.answered = true;
+    guest.answer = message.sdp;
     guest.status = 'connecting';
     setTimeout(() => {
-      if (room === guest && guest.status === 'connecting') endGuest(guest, 'unreachable');
+      if (room === guest && guest.status === 'connecting') connectFailed(guest, attempt, 'timeout');
     }, ONLINE.connectTimeoutMs);
     try {
       await guest.accept(message.sdp);
     } catch {
-      endGuest(guest, 'unreachable');
+      connectFailed(guest, attempt, 'bad-answer');
     }
   }
+}
+
+/**
+ * The direct connection of this attempt failed: note why, then try again or give up.
+ * Without a reason, the link closed by itself: ICE failed, or the channels closed.
+ */
+function connectFailed(guest: GuestRoom, attempt: number, reason?: FailureReason): void {
+  if (room !== guest || guest.attempt !== attempt || guest.status === 'connected' || !isLive(guest.status)) {
+    return;
+  }
+  const iceState = guest.link?.iceState() ?? 'new';
+  guest.diagnostics = {
+    reason: reason ?? (iceState === 'failed' ? 'ice-failed' : 'timeout'),
+    iceState,
+    attempt,
+    you: countCandidates(guest.offer),
+    host: guest.answer ? countCandidates(guest.answer) : null,
+  };
+  console.warn(`[fuse-frenzy] direct connection failed: ${formatDiagnostics(guest.diagnostics)}`, {
+    offer: guest.offer,
+    answer: guest.answer,
+  });
+  if (attempt >= ONLINE.connectAttempts) {
+    endGuest(guest, 'unreachable');
+    return;
+  }
+  const link = guest.link;
+  guest.status = 'retrying';
+  void startAttempt(guest); // moves on to the next attempt synchronously, so this link's close is ignored
+  link?.close();
 }
 
 /** Stops a Guest's connection attempt or connection, keeping the reason for the status line. */
@@ -499,6 +616,12 @@ function endGuest(guest: GuestRoom, status: GuestStatus): void {
 }
 
 export const guestStatus = (): GuestStatus | null => (room?.role === 'guest' ? room.status : null);
+
+/** Why this Guest's last direct connection attempt failed, or null. */
+export const guestDiagnostics = (): ConnectionDiagnostics | null =>
+  room?.role === 'guest' ? room.diagnostics : null;
+
+export { type ConnectionDiagnostics, formatDiagnostics };
 
 /** The Host's latest snapshot, unvalidated (decodeSnapshot checks it). */
 export const hostSnapshot = (): WireSnapshot | null => (room?.role === 'guest' ? room.snapshot : null);

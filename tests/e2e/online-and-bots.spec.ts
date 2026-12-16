@@ -205,6 +205,42 @@ test('a guest waits for a seat in a full room, and everyone learns when the host
   expect(errors).toEqual([]);
 });
 
+/** Makes a page's WebRTC use relayed (TURN) addresses only. With no TURN server, it can't connect to anyone. */
+function blockDirectConnections(): void {
+  const Native = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Native {
+    constructor(config?: RTCConfiguration) {
+      super({ ...config, iceTransportPolicy: 'relay' });
+    }
+  };
+}
+
+test('a guest whose network blocks direct connections retries once, then says why', async ({ context }) => {
+  test.setTimeout(60_000);
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  const code = await hostRoom(host);
+
+  const guest = await context.newPage();
+  guest.on('pageerror', error => errors.push(String(error)));
+  await guest.addInitScript(blockDirectConnections);
+  await guest.goto('/');
+  await joinAs(guest, 'Luis', code);
+
+  await expect(guest.locator('#status')).toContainText('Connecting again', { timeout: 20_000 });
+  await expect(guest.locator('#status')).toContainText('a phone hotspot often works', { timeout: 30_000 });
+  await expect(guest.locator('#status')).toContainText('you: local 0 · public 0 · relay 0 / host: local');
+  const diagnostics = await guest.evaluate(() => window.fuseFrenzy?.diagnostics);
+  expect(diagnostics?.attempt).toBe(2);
+  expect(diagnostics?.you).toEqual({ local: 0, public: 0, relay: 0 });
+  expect(diagnostics?.host?.local).toBeGreaterThan(0);
+
+  await host.bringToFront();
+  await expect(host.locator('#status')).toContainText('1/4 players');
+  expect(errors).toEqual([]);
+});
+
 test('joining a code nobody hosts says so', async ({ context }) => {
   await context.addInitScript(installLocalRelay);
   const errors: string[] = [];
