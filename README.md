@@ -13,7 +13,7 @@ npm run build      # typecheck, then build dist/index.html
 npm run preview    # serve the build
 ```
 
-The build is **one self-contained file**, `dist/index.html`, with all JS and CSS inlined (`vite-plugin-singlefile`).
+The build is **one self-contained file**, `dist/index.html`, with all JS and CSS inlined (`vite-plugin-singlefile`) and the tab icon inlined as a `data:` URL (the `inlineIcon` plugin in `vite.config.ts`).
 Open it straight from disk (`file://`) or host it anywhere static. CI publishes it to GitHub Pages on every push to `main` (one-time setup: repo Settings → Pages → Source: "GitHub Actions"). Solo and same-keyboard modes work offline.
 
 ## Scripts
@@ -37,6 +37,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 | File                     | What it does                                                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | `index.html`             | Markup: menu, canvas, touch pad, mute button. Loads `src/main.ts`.                                                   |
+| `src/icon.svg`           | Tab icon: a lit bomb on grass. The build embeds it in the page as a `data:` URL (`vite.config.ts`).                  |
 | `src/styles.css`         | Layout, touch pad and mute button.                                                                                   |
 | `src/config.ts`          | Constants and their types: board size, tiles, directions, colours, game tuning (`RULES`), modes.                     |
 | `src/types.ts`           | Shared shapes: `Round`, `Player`, `Bomb`, `Intent`, `WireSnapshot`, `SnapshotView`.                                  |
