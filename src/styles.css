@@ -71,6 +71,8 @@ canvas {
   display: block;
   margin: 6px auto;
   max-width: 100%;
+  /* Leave room for the HUD above and the buttons below; width and height shrink together. */
+  max-height: calc(100dvh - 200px);
   border-radius: 8px;
 }
 
@@ -129,4 +131,55 @@ canvas {
 .hint {
   opacity: 0.7;
   font-size: 13px;
+}
+
+#advanced {
+  max-width: 460px;
+  margin: 8px auto;
+  padding: 0 12px;
+}
+
+#advanced summary {
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: center;
+  align-items: center;
+}
+
+select {
+  font: inherit;
+  border-radius: 10px;
+  border: 2px solid #5a628f;
+  background: #262b47;
+  color: #eef;
+  padding: 6px 10px;
+  margin: 5px;
+}
+
+select:disabled {
+  opacity: 0.45;
+}
+
+.options fieldset {
+  border: 2px solid #3a4066;
+  border-radius: 10px;
+  margin: 4px 0;
+  padding: 2px 8px 6px;
+}
+
+.options input[type="checkbox"] {
+  width: auto;
+  margin: 4px;
+  accent-color: #ffcb4d;
+}
+
+.options fieldset label {
+  margin: 0 6px;
+  white-space: nowrap;
 }

@@ -1,6 +1,6 @@
 # Fuse Frenzy
 
-Grid bomb-arena game, 1-4 players, TypeScript + Canvas. `README.md` holds the file map, architecture and online protocol: read it before changing anything beyond one module.
+Grid bomb-arena game, up to 4 players on one device or 8 online, TypeScript + Canvas. `README.md` holds the file map, architecture and online protocol: read it before changing anything beyond one module.
 
 ## Done means green
 
@@ -17,7 +17,7 @@ These hold the design together; the checks catch only some of them.
 - **Headless sim.** `src/sim/` is pure logic on a plain `Round` passed as the first argument. `tsconfig.sim.json` fails the typecheck if it reaches for the DOM.
 - **Seeded randomness.** Every random draw in the sim comes from `round.rng`, so tests replay exactly.
 - **One network seam.** `src/net/` is the only code that talks to the network, and `src/net/online.ts` is its single entry point: `main.ts` imports nothing else from `src/net/`. There is no game server: Host and Guests connect directly over WebRTC, and public relays carry only the encrypted handshake (`docs/adr/0001-serverless-webrtc-online-play.md`).
-- **One render path.** Every mode draws via `encodeSnapshot` → `decodeSnapshot` → `drawFrame`. A new piece of visible state goes into the snapshot, and the snapshot stays under ~1 KiB so it fits one network packet (~400 bytes today): it travels on a channel that never resends, so a split message is lost whole if any piece is.
+- **One render path.** Every mode draws via `encodeSnapshot` → `decodeSnapshot` → `drawFrame`. A new piece of visible state goes into the snapshot, and the snapshot stays under ~1 KiB so it fits one network packet (~400 bytes with four players; a unit test checks the eight-player worst case): it travels on a channel that never resends, so a split message is lost whole if any piece is.
 - **Untrusted peers.** Everything from the network is validated: handshakes in `online.ts`, Guest input in `readGuestIntent`, snapshots in `decodeSnapshot`. Player names reach the page only as text (`textContent`, canvas `fillText`).
 - **Single self-contained file.** The build is one `dist/index.html` that runs from `file://`: zero runtime dependencies, no fetched assets or fonts. Its only network use is online play.
 - **Test hooks.** E2E tests read `window.fuseFrenzy` (`round`, `wins`, `roomCode`, `sounds`), and swap the public relays for a local stand-in through `window.fuseFrenzyNet`; keep both shapes when refactoring.

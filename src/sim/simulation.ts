@@ -7,15 +7,21 @@
  */
 
 import {
-  COLS,
+  BOARD_SIZES,
+  type BoardSize,
+  DEFAULT_OPTIONS,
   DIRECTION,
   DIRECTION_VECTORS,
   type Direction,
+  encodeOptions,
+  type GameOptions,
   isFixedWall,
   isPowerUp,
-  ROWS,
+  POWER_UP_KINDS,
+  type PowerUpKind,
+  type PowerUpTile,
   RULES,
-  SPAWN_POINTS,
+  spawnPoints,
   TILE,
   type Tile,
   tileIndex,
@@ -23,28 +29,39 @@ import {
   tileY,
 } from '../config';
 import type { Bomb, Player, ReadIntent, Round, Seat, WireSnapshot } from '../types';
-import { blastTiles, bombAt, isWalkable, placeBomb, SUDDEN_DEATH_TILES, tileUnder } from './board';
+import { openTiles, packBombs, packTileSet } from '../wire';
+import { blastTiles, bombAt, isWalkable, placeBomb, suddenDeathOrder, tileUnder } from './board';
 import { chooseBotMove } from './bot';
 
-export { SUDDEN_DEATH_TILES } from './board';
+export { suddenDeathOrder } from './board';
 
 /* ---------- round setup ---------- */
 
 export interface RoundOptions {
   /** End the round as soon as every human is dead (solo mode: no point watching bots fight). */
   endWhenNoHumans: boolean;
+  /** Board size and power-ups. Defaults to DEFAULT_OPTIONS (bots are seated by the caller). */
+  options?: GameOptions;
   /** Source of randomness in [0, 1). Defaults to Math.random. */
   rng?: () => number;
 }
 
-/** Create a new round for up to four seats. */
+/** Create a new round, one player per seat (at most one per spawn point). */
 export function createRound(
   seats: readonly Seat[],
-  { endWhenNoHumans, rng = Math.random }: RoundOptions,
+  { endWhenNoHumans, options = DEFAULT_OPTIONS, rng = Math.random }: RoundOptions,
 ): Round {
+  const board = BOARD_SIZES[options.board];
+  const spawns = spawnPoints(board).slice(0, seats.length);
+  if (spawns.length < seats.length) throw new RangeError(`No spawn point for seat ${spawns.length}`);
+  const suddenDeathTiles = suddenDeathOrder(board);
   return {
-    grid: generateGrid(rng),
-    players: seats.map(createPlayer),
+    board,
+    options,
+    grid: generateGrid(board, spawns, rng),
+    players: seats.map((seat, index) =>
+      createPlayer(seat, index, spawns[index] as readonly [number, number]),
+    ),
     bombs: [],
     flames: new Map(),
     time: 0,
@@ -52,20 +69,48 @@ export function createRound(
     over: false,
     winner: -1,
     message: '',
+    suddenDeathTiles,
+    suddenDeathInterval: RULES.suddenDeathSeconds / suddenDeathTiles.length,
     suddenDeathStep: 0,
+    crateDrops: crateDrops(options),
     endWhenNoHumans,
     rng,
   };
 }
 
-function generateGrid(rng: () => number): Tile[] {
+const POWER_UP_TILES: Record<PowerUpKind, PowerUpTile> = {
+  bomb: TILE.BOMB_UP,
+  range: TILE.RANGE_UP,
+  speed: TILE.SPEED_UP,
+};
+
+/**
+ * Cumulative drop thresholds. Each power-up keeps its share of the drop rate's
+ * chance, so switching one off removes its share: "normal" with Speed off drops
+ * something from 28% of crates, not 38%.
+ */
+function crateDrops({ powerUps, dropRate }: GameOptions): Round['crateDrops'] {
+  const allShares = POWER_UP_KINDS.reduce((sum, kind) => sum + RULES.powerUpShares[kind], 0);
+  const chance = RULES.powerUpDropChance[dropRate];
+  let below = 0;
+  return POWER_UP_KINDS.filter(kind => powerUps[kind]).map(kind => {
+    below += (chance * RULES.powerUpShares[kind]) / allShares;
+    return { tile: POWER_UP_TILES[kind], below };
+  });
+}
+
+function generateGrid(
+  board: BoardSize,
+  spawns: readonly (readonly [number, number])[],
+  rng: () => number,
+): Tile[] {
   const grid: Tile[] = [];
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
-      const nearSpawn = SPAWN_POINTS.some(
+  for (let y = 0; y < board.rows; y++) {
+    for (let x = 0; x < board.cols; x++) {
+      const nearSpawn = spawns.some(
         ([sx, sy]) => Math.abs(sx - x) + Math.abs(sy - y) < RULES.spawnClearDistance,
       );
-      if (isFixedWall(x, y)) grid.push(TILE.WALL);
+      if (isFixedWall(board, x, y)) grid.push(TILE.WALL);
       else if (!nearSpawn && rng() < RULES.crateChance) grid.push(TILE.CRATE);
       else grid.push(TILE.FLOOR);
     }
@@ -73,10 +118,7 @@ function generateGrid(rng: () => number): Tile[] {
   return grid;
 }
 
-function createPlayer(seat: Seat, index: number): Player {
-  const spawn = SPAWN_POINTS[index];
-  if (!spawn) throw new RangeError(`No spawn point for seat ${index}`);
-  const [x, y] = spawn;
+function createPlayer(seat: Seat, index: number, [x, y]: readonly [number, number]): Player {
   return {
     index,
     name: seat.name,
@@ -102,22 +144,19 @@ function explode(round: Round, bomb: Bomb): void {
   round.bombs.splice(round.bombs.indexOf(bomb), 1);
   for (const index of blastTiles(round, bomb.x, bomb.y, bomb.range)) {
     const tile = round.grid[index];
-    if (tile === TILE.CRATE) round.grid[index] = randomCrateDrop(round.rng);
+    if (tile === TILE.CRATE) round.grid[index] = randomCrateDrop(round);
     // A power-up revealed by this blast survives it; one already lying there burns.
     else if (isPowerUp(tile) && !round.flames.has(index)) round.grid[index] = TILE.FLOOR;
     round.flames.set(index, RULES.flameSeconds);
 
-    const chained = bombAt(round, tileX(index), tileY(index));
+    const chained = bombAt(round, tileX(round.board, index), tileY(round.board, index));
     if (chained) explode(round, chained);
   }
 }
 
-function randomCrateDrop(rng: () => number): Tile {
-  const roll = rng();
-  if (roll < RULES.bombUpDropBelow) return TILE.BOMB_UP;
-  if (roll < RULES.rangeUpDropBelow) return TILE.RANGE_UP;
-  if (roll < RULES.speedUpDropBelow) return TILE.SPEED_UP;
-  return TILE.FLOOR;
+function randomCrateDrop(round: Round): Tile {
+  const roll = round.rng();
+  return round.crateDrops.find(drop => roll < drop.below)?.tile ?? TILE.FLOOR;
 }
 
 /**
@@ -161,7 +200,7 @@ function movePlayer(round: Round, player: Player, direction: Direction, dt: numb
 }
 
 function collectPowerUp(round: Round, player: Player): void {
-  const index = tileUnder(player);
+  const index = tileUnder(round, player);
   const tile = round.grid[index];
   if (tile === TILE.BOMB_UP) player.maxBombs = Math.min(RULES.maxBombs, player.maxBombs + 1);
   if (tile === TILE.RANGE_UP) player.bombRange = Math.min(RULES.maxRange, player.bombRange + 1);
@@ -221,7 +260,7 @@ function updateBombs(round: Round, dt: number): void {
   for (const bomb of [...round.bombs]) {
     if (!round.bombs.includes(bomb)) continue;
     bomb.fuse -= dt;
-    if (bomb.fuse <= 0 || round.flames.has(tileIndex(bomb.x, bomb.y))) explode(round, bomb);
+    if (bomb.fuse <= 0 || round.flames.has(tileIndex(round.board, bomb.x, bomb.y))) explode(round, bomb);
   }
 }
 
@@ -234,19 +273,19 @@ function updateFlames(round: Round, dt: number): void {
 
 function advanceSuddenDeath(round: Round): void {
   while (
-    round.time > RULES.suddenDeathStart + round.suddenDeathStep * RULES.suddenDeathTileInterval &&
-    round.suddenDeathStep < SUDDEN_DEATH_TILES.length
+    round.time > RULES.suddenDeathStart + round.suddenDeathStep * round.suddenDeathInterval &&
+    round.suddenDeathStep < round.suddenDeathTiles.length
   ) {
-    const index = SUDDEN_DEATH_TILES[round.suddenDeathStep++] as number;
+    const index = round.suddenDeathTiles[round.suddenDeathStep++] as number;
     round.grid[index] = TILE.WALL;
     round.flames.delete(index);
-    round.bombs = round.bombs.filter(bomb => tileIndex(bomb.x, bomb.y) !== index);
+    round.bombs = round.bombs.filter(bomb => tileIndex(round.board, bomb.x, bomb.y) !== index);
   }
 }
 
 function killPlayersInWallsOrFlames(round: Round): void {
   for (const player of round.players) {
-    const index = tileUnder(player);
+    const index = tileUnder(round, player);
     if (round.grid[index] === TILE.WALL || round.flames.has(index)) player.alive = false;
   }
 }
@@ -274,17 +313,22 @@ function checkRoundOver(round: Round): boolean {
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /**
- * Compact copy of the round for guests (~400 bytes; keep it under ~1 KiB, one network packet).
- * Short keys and arrays keep it small. decodeSnapshot (ui/render.ts) reads it.
+ * Compact copy of the round for guests (~400 bytes with four players; keep it under
+ * ~1 KiB, one network packet, even with eight on a Large board: a unit test checks).
+ * Short keys and packed numbers keep it small (src/wire.ts). decodeSnapshot (ui/render.ts) reads it.
  *
- *   g  grid as one string            p  players: [x, y, alive 0|1, facing, name, peerId]
- *   b  bombs: [x, y, fuse]           f  tile indexes on fire
+ *   g  grid as one string, fixed walls left out (see openTiles)
+ *   p  players: [x, y, alive 0|1, facing, name, peerId]
+ *   b  bombs, packed with packBombs           f  tiles on fire, packed with packTileSet
  *   c  countdown, whole seconds      m  message      o  over 0|1
  *   w  wins per seat                 sd sudden death warning 0|1
+ *   op the game options (see encodeOptions): board size, bots, power-ups
  */
 export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnapshot {
   return {
-    g: round.grid.join(''),
+    g: openTiles(round.board)
+      .map(index => round.grid[index])
+      .join(''),
     p: round.players.map(p => [
       round2(p.x),
       round2(p.y),
@@ -293,12 +337,13 @@ export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnaps
       p.name,
       p.kind === 'net' ? String(p.id) : '',
     ]),
-    b: round.bombs.map(bomb => [bomb.x, bomb.y, round2(bomb.fuse)]),
-    f: [...round.flames.keys()],
+    b: packBombs(round.board, round.bombs),
+    f: packTileSet(round.board, round.flames),
     c: Math.ceil(round.countdown),
     m: round.message,
     o: round.over ? 1 : 0,
     w: [...wins],
     sd: round.time > RULES.suddenDeathWarning ? 1 : 0,
+    op: encodeOptions(round.options),
   };
 }

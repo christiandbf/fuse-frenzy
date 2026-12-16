@@ -1,0 +1,98 @@
+/*
+ * Compact pieces of the snapshot (see encodeSnapshot), shared by the encoder
+ * (sim) and the decoder (ui/render.ts). The snapshot must stay under ~1 KiB
+ * with eight players on a Large board, so it leaves out what a Guest can work
+ * out alone: fixed walls never change, so the grid only lists the other tiles.
+ * No DOM.
+ */
+
+import { type BoardSize, isFixedWall, RULES, tileIndex, tileX, tileY } from './config';
+
+const openTilesCache = new Map<string, readonly number[]>();
+
+/** Indexes of the tiles that aren't fixed walls, in order: the only ones the snapshot sends. */
+export function openTiles(board: BoardSize): readonly number[] {
+  const key = `${board.cols}x${board.rows}`;
+  let tiles = openTilesCache.get(key);
+  if (!tiles) {
+    const list: number[] = [];
+    for (let y = 0; y < board.rows; y++) {
+      for (let x = 0; x < board.cols; x++) if (!isFixedWall(board, x, y)) list.push(tileIndex(board, x, y));
+    }
+    tiles = list;
+    openTilesCache.set(key, tiles);
+  }
+  return tiles;
+}
+
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/** Which open tiles are in `set`, as a bitmap, six tiles per character. */
+export function packTileSet(board: BoardSize, set: { has(index: number): boolean }): string {
+  const tiles = openTiles(board);
+  let packed = '';
+  for (let start = 0; start < tiles.length; start += 6) {
+    let bits = 0;
+    for (let bit = 0; bit < 6; bit++) {
+      const tile = tiles[start + bit];
+      if (tile !== undefined && set.has(tile)) bits |= 1 << bit;
+    }
+    packed += BASE64[bits];
+  }
+  return packed;
+}
+
+/** The reverse of packTileSet, for data from the network: throws if it doesn't fit the board. */
+export function unpackTileSet(board: BoardSize, packed: string): number[] {
+  const tiles = openTiles(board);
+  if (packed.length !== Math.ceil(tiles.length / 6)) throw new TypeError('tile set does not fit the board');
+  const result: number[] = [];
+  for (let char = 0; char < packed.length; char++) {
+    const bits = BASE64.indexOf(packed.charAt(char));
+    if (bits < 0) throw new TypeError('bad tile set');
+    for (let bit = 0; bit < 6; bit++) {
+      const tile = tiles[char * 6 + bit];
+      if (bits & (1 << bit) && tile !== undefined) result.push(tile);
+    }
+  }
+  return result;
+}
+
+/** Fuse steps (tenths of a second) a bomb can show: up to RULES.bombFuseSeconds, so the two stay in step. */
+const FUSE_STEPS = Math.round(RULES.bombFuseSeconds * 10) + 1;
+/** Characters per packed bomb: three base64 digits hold 18 bits. */
+const BOMB_CHARS = 3;
+
+/** Bombs as three characters each: tile index and fuse in tenths of a second. */
+export function packBombs(
+  board: BoardSize,
+  bombs: readonly { x: number; y: number; fuse: number }[],
+): string {
+  return bombs
+    .map(({ x, y, fuse }) => {
+      const tenths = Math.max(0, Math.min(FUSE_STEPS - 1, Math.round(fuse * 10)));
+      let value = tileIndex(board, x, y) * FUSE_STEPS + tenths;
+      let chars = '';
+      for (let i = 0; i < BOMB_CHARS; i++, value >>= 6) chars = BASE64.charAt(value & 63) + chars;
+      return chars;
+    })
+    .join('');
+}
+
+/** The reverse of packBombs, for data from the network: throws on anything that isn't a bomb on the board. */
+export function unpackBombs(board: BoardSize, packed: string): { x: number; y: number; fuse: number }[] {
+  if (packed.length % BOMB_CHARS !== 0) throw new TypeError('bad bombs');
+  const bombs: { x: number; y: number; fuse: number }[] = [];
+  for (let start = 0; start < packed.length; start += BOMB_CHARS) {
+    let value = 0;
+    for (const char of packed.slice(start, start + BOMB_CHARS)) {
+      const digit = BASE64.indexOf(char);
+      if (digit < 0) throw new TypeError('bad bombs');
+      value = value * 64 + digit;
+    }
+    const index = Math.floor(value / FUSE_STEPS);
+    if (index >= board.cols * board.rows) throw new TypeError('bomb off the board');
+    bombs.push({ x: tileX(board, index), y: tileY(board, index), fuse: (value % FUSE_STEPS) / 10 });
+  }
+  return bombs;
+}

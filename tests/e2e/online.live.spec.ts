@@ -26,7 +26,7 @@ test('a guest finds a host through the public relays', async ({ context }) => {
   await guest.fill('#code', code);
   await guest.click('#join');
   await expect(guest.locator('#status')).toContainText('Waiting for the host to start', { timeout: 30_000 });
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   expect(errors).toEqual([]);
 });
 
@@ -58,6 +58,6 @@ test('a guest that can only use relayed addresses connects through TURN', async 
   await guest.fill('#code', code);
   await guest.click('#join');
   await expect(guest.locator('#status')).toContainText('Waiting for the host to start', { timeout: 40_000 });
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   expect(errors).toEqual([]);
 });

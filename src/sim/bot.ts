@@ -19,7 +19,7 @@ import {
   tileIndex,
 } from '../config';
 import type { Player, Round } from '../types';
-import { blastTiles, bombsOwnedBy, isWalkable, placeBomb, SUDDEN_DEATH_TILES, tileUnder } from './board';
+import { blastTiles, bombsOwnedBy, isWalkable, placeBomb, tileUnder } from './board';
 
 type TileTest = (x: number, y: number) => boolean;
 
@@ -33,7 +33,7 @@ export function chooseBotMove(round: Round, bot: Player): Direction {
 
   const firstStepTowards = (isGoal: TileTest, avoidDanger: boolean) =>
     findFirstStep(round, startX, startY, isGoal, { avoid: avoidDanger ? danger : null, searchOrder });
-  const isSafe: TileTest = (x, y) => !danger.has(tileIndex(x, y));
+  const isSafe: TileTest = (x, y) => !danger.has(tileIndex(round.board, x, y));
 
   // 1. Escape danger, even through other dangerous tiles.
   if (!isSafe(startX, startY)) {
@@ -49,7 +49,10 @@ export function chooseBotMove(round: Round, bot: Player): Direction {
 
   if (isCentredOnTile && isWorthBombing(startX, startY) && bombsOwnedBy(round, bot).length === 0) {
     const ownBlast = new Set(blastTiles(round, startX, startY, bot.bombRange));
-    const escapeStep = firstStepTowards((x, y) => !ownBlast.has(tileIndex(x, y)) && isSafe(x, y), true);
+    const escapeStep = firstStepTowards(
+      (x, y) => !ownBlast.has(tileIndex(round.board, x, y)) && isSafe(x, y),
+      true,
+    );
     if (escapeStep !== null) {
       placeBomb(round, bot);
       return DIRECTION.NONE;
@@ -63,7 +66,7 @@ export function chooseBotMove(round: Round, bot: Player): Direction {
     );
 
   return (
-    firstStepTowards((x, y) => isPowerUp(round.grid[tileIndex(x, y)]), true) ??
+    firstStepTowards((x, y) => isPowerUp(round.grid[tileIndex(round.board, x, y)]), true) ??
     firstStepTowards(isWorthBombing, true) ??
     firstStepTowards(isNearOpponent, true) ??
     DIRECTION.NONE
@@ -78,14 +81,15 @@ function dangerousTiles(round: Round): Set<number> {
   }
   const lookahead = RULES.botSuddenDeathLookahead;
   if (round.time > lookahead.fromTime) {
-    const next = SUDDEN_DEATH_TILES.slice(round.suddenDeathStep, round.suddenDeathStep + lookahead.tiles);
+    const tiles = Math.ceil(lookahead.seconds / round.suddenDeathInterval);
+    const next = round.suddenDeathTiles.slice(round.suddenDeathStep, round.suddenDeathStep + tiles);
     for (const index of next) danger.add(index);
   }
   return danger;
 }
 
 function isOpponentOn(round: Round, bot: Player, index: number): boolean {
-  return round.players.some(other => other !== bot && other.alive && tileUnder(other) === index);
+  return round.players.some(other => other !== bot && other.alive && tileUnder(round, other) === index);
 }
 
 /**
@@ -104,7 +108,7 @@ function findFirstStep(
   const queue: { x: number; y: number; firstStep: Direction }[] = [
     { x: startX, y: startY, firstStep: DIRECTION.NONE },
   ];
-  const visited = new Set([tileIndex(startX, startY)]);
+  const visited = new Set([tileIndex(round.board, startX, startY)]);
 
   for (const { x, y, firstStep } of queue) {
     if (isGoal(x, y)) return firstStep;
@@ -113,7 +117,7 @@ function findFirstStep(
       const [dx, dy] = DIRECTION_VECTORS[direction];
       const nextX = x + dx;
       const nextY = y + dy;
-      const index = tileIndex(nextX, nextY);
+      const index = tileIndex(round.board, nextX, nextY);
       if (visited.has(index) || !isWalkable(round, nextX, nextY) || round.flames.has(index)) continue;
       if (avoid?.has(index)) continue;
       visited.add(index);

@@ -1,6 +1,6 @@
 # Fuse Frenzy
 
-A grid bomb-arena game for 1-4 players, played solo against bots, two on one keyboard, or online in a room.
+A grid bomb-arena game, played solo against **Bots**, two on one keyboard (up to four players either way), or online in a **Room** of up to eight.
 
 ## Online play
 
@@ -35,10 +35,18 @@ The robot of a player who disconnected during a **Round**: it stands still until
 _Avoid_: ghost, AFK player
 
 **Seat**:
-One of the four player slots in a **Round**, held by the **Host**, a **Guest**, a local player, or a bot.
+One of the player slots in a **Round**, held by the **Host**, a **Guest**, a local player, or a **Bot**. A **Round** has two to four **Seats** on one device, and up to eight in a **Room**, where humans always take a **Seat** before **Bots** do.
 _Avoid_: slot, player number
 
+**Bot**:
+A **Seat** played by the computer. The number of **Bots** is chosen before play; online, a **Bot** gives up its **Seat** when a human needs it.
+_Avoid_: AI, CPU, computer player
+
 ## Arena
+
+**Board**:
+The grid of walls, crates and floor that a **Round** is played on, in one of two sizes, Normal or Large, chosen before play.
+_Avoid_: map, level, arena
 
 **Bomb**:
 What a player drops on their own tile; when its fuse runs out it goes off and spreads **Flames** in four directions, as far as its range reaches. A **Flame** that reaches another **Bomb** sets it off too.

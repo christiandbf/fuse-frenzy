@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { COLS, DIRECTION, ROWS, TILE } from '../../src/config';
-import { createRound, encodeSnapshot, SUDDEN_DEATH_TILES, simulateStep } from '../../src/sim/simulation';
+import {
+  BOARD_SIZES,
+  type BoardSizeName,
+  DEFAULT_OPTIONS,
+  DIRECTION,
+  type GameOptions,
+  isPowerUp,
+  spawnPoints,
+  TILE,
+} from '../../src/config';
+import { createRound, encodeSnapshot, simulateStep, suddenDeathOrder } from '../../src/sim/simulation';
 import type { Intent, Round, Seat } from '../../src/types';
 
 /** Deterministic random numbers in [0, 1), so every run plays the same rounds. */
@@ -11,7 +20,10 @@ function seededRng(seed: number): () => number {
   };
 }
 
-const bots = (): Seat[] => [0, 1, 2, 3].map(i => ({ name: `Bot ${i}`, kind: 'bot' }));
+const bots = (count = 4): Seat[] =>
+  Array.from({ length: count }, (_, i) => ({ name: `Bot ${i}`, kind: 'bot' }));
+const { cols: COLS, rows: ROWS } = BOARD_SIZES.normal;
+const withOptions = (changes: Partial<GameOptions>): GameOptions => ({ ...DEFAULT_OPTIONS, ...changes });
 const noHumans = () => null;
 const TICK = 1 / 60;
 const MAX_TICKS = 9000; // 150 s: well past sudden death
@@ -37,11 +49,107 @@ describe('board', () => {
     }
   });
 
-  test('sudden death eventually covers every inner tile', () => {
-    const covered = new Set(SUDDEN_DEATH_TILES);
-    for (let y = 1; y < ROWS - 1; y++) {
-      for (let x = 1; x < COLS - 1; x++) expect(covered.has(y * COLS + x), `tile ${x},${y}`).toBe(true);
+  test.each(['normal', 'large'] as BoardSizeName[])('%s: sudden death covers every inner tile once', name => {
+    const board = BOARD_SIZES[name];
+    const order = suddenDeathOrder(board);
+    expect(order).toHaveLength((board.cols - 2) * (board.rows - 2));
+    expect(new Set(order).size).toBe(order.length);
+    for (const index of order) {
+      const [x, y] = [index % board.cols, Math.floor(index / board.cols)];
+      expect(x > 0 && y > 0 && x < board.cols - 1 && y < board.rows - 1, `tile ${x},${y}`).toBe(true);
     }
+  });
+
+  test.each(['normal', 'large'] as BoardSizeName[])(
+    '%s: eight seats each start on clear floor that can move',
+    name => {
+      const round = createRound(bots(8), {
+        endWhenNoHumans: false,
+        rng: seededRng(3),
+        options: withOptions({ board: name }),
+      });
+      const { cols } = round.board;
+      expect(round.grid).toHaveLength(cols * round.board.rows);
+      const seen = new Set<string>();
+      for (const player of round.players) {
+        seen.add(`${player.x},${player.y}`);
+        expect(round.grid[player.y * cols + player.x]).toBe(TILE.FLOOR);
+        const exits = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ].filter(([dx = 0, dy = 0]) => round.grid[(player.y + dy) * cols + player.x + dx] === TILE.FLOOR);
+        expect(exits.length, `seat ${player.index}`).toBeGreaterThan(0);
+      }
+      expect(seen.size).toBe(8);
+    },
+  );
+
+  test('a four-seat round clears only the corners', () => {
+    const round = createRound(bots(4), { endWhenNoHumans: false, rng: seededRng(1) });
+    expect(round.players.map(p => [p.x, p.y])).toEqual(spawnPoints(round.board).slice(0, 4));
+  });
+
+  test('a large board takes as long to close in as a normal one', () => {
+    const normal = createRound(bots(), { endWhenNoHumans: false, rng: seededRng(1) });
+    const large = createRound(bots(), {
+      endWhenNoHumans: false,
+      rng: seededRng(1),
+      options: withOptions({ board: 'large' }),
+    });
+    const duration = (round: typeof normal) => round.suddenDeathInterval * round.suddenDeathTiles.length;
+    expect(duration(large)).toBeCloseTo(duration(normal));
+    expect(large.suddenDeathInterval).toBeLessThan(normal.suddenDeathInterval);
+  });
+});
+
+describe('power-up options', () => {
+  /** Blow up every crate on a fresh board at once and list what they leave behind. */
+  function dropsWith(options: GameOptions): string[] {
+    const round = createRound(bots(), { endWhenNoHumans: false, rng: seededRng(11), options });
+    const crates = round.grid.flatMap((tile, index) => (tile === TILE.CRATE ? [index] : []));
+    for (const index of crates) {
+      round.bombs.push({
+        x: index % round.board.cols,
+        y: Math.floor(index / round.board.cols),
+        fuse: 0,
+        range: 0,
+        owner: 0,
+      });
+    }
+    round.countdown = 0;
+    simulateStep(round, TICK, noHumans);
+    return round.grid.filter(isPowerUp);
+  }
+
+  test('switched-off power-ups never drop', () => {
+    const drops = dropsWith(withOptions({ powerUps: { bomb: false, range: false, speed: true } }));
+    expect(drops.length).toBeGreaterThan(0);
+    expect(new Set(drops)).toEqual(new Set([TILE.SPEED_UP]));
+  });
+
+  test('nothing drops with every power-up off, or the drop rate off', () => {
+    expect(dropsWith(withOptions({ powerUps: { bomb: false, range: false, speed: false } }))).toEqual([]);
+    expect(dropsWith(withOptions({ dropRate: 'off' }))).toEqual([]);
+  });
+
+  test('switching a power-up off removes its share of the drop rate', () => {
+    const total = (options: GameOptions) => {
+      const round = createRound(bots(), { endWhenNoHumans: false, rng: seededRng(1), options });
+      return round.crateDrops.at(-1)?.below ?? 0;
+    };
+    expect(total(DEFAULT_OPTIONS)).toBeCloseTo(0.38);
+    expect(total(withOptions({ powerUps: { bomb: true, range: true, speed: false } }))).toBeCloseTo(0.28);
+    expect(
+      total(withOptions({ dropRate: 'many', powerUps: { bomb: false, range: false, speed: true } })),
+    ).toBeCloseTo((0.6 * 0.1) / 0.38);
+  });
+
+  test('more drop with a higher drop rate', () => {
+    const few = dropsWith(withOptions({ dropRate: 'few' })).length;
+    const many = dropsWith(withOptions({ dropRate: 'many' })).length;
+    expect(many).toBeGreaterThan(few);
   });
 });
 
@@ -77,6 +185,25 @@ describe('all-bot rounds', () => {
       }
       expect(result.stuck).toBe(0);
       expect(result.win).toBeGreaterThan(result.draw); // README: ~15-25% draws
+    },
+    300_000,
+  );
+
+  test.runIf(process.env.SOAK)(
+    'soak: 50 eight-bot rounds on each board never get stuck',
+    () => {
+      const rng = seededRng(8);
+      for (const board of ['normal', 'large'] as BoardSizeName[]) {
+        for (let n = 0; n < 50; n++) {
+          const round = createRound(bots(8), {
+            endWhenNoHumans: false,
+            rng,
+            options: withOptions({ board }),
+          });
+          playToEnd(round);
+          expect(round.over, `${board} round ${n} did not finish`).toBe(true);
+        }
+      }
     },
     300_000,
   );

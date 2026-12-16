@@ -1,4 +1,4 @@
-import type { Direction, Tile } from './config';
+import type { BoardSize, Direction, GameOptions, PowerUpTile, Tile } from './config';
 
 /** Who controls a seat: keyboard/touch on this machine, an online guest, or the AI. */
 export type SeatKind = 'local' | 'net' | 'bot';
@@ -53,6 +53,9 @@ export interface Intent {
 export type ReadIntent = (player: Player) => Intent | null;
 
 export interface Round {
+  board: BoardSize;
+  /** The options the Round was created with (shown to Guests). */
+  options: GameOptions;
   grid: Tile[];
   players: Player[];
   bombs: Bomb[];
@@ -65,8 +68,14 @@ export interface Round {
   /** Player index, or -1 for none / draw. */
   winner: number;
   message: string;
-  /** How many SUDDEN_DEATH_TILES have become walls. */
+  /** Sudden-death order for this board: walls fill these tile indexes one by one. */
+  suddenDeathTiles: readonly number[];
+  /** Seconds between two sudden-death walls. */
+  suddenDeathInterval: number;
+  /** How many suddenDeathTiles have become walls. */
   suddenDeathStep: number;
+  /** What a destroyed crate leaves: the first entry whose threshold a roll falls below, else floor. */
+  crateDrops: readonly { tile: PowerUpTile; below: number }[];
   /** End the round as soon as every human is dead (solo mode). */
   endWhenNoHumans: boolean;
   /** Source of randomness in [0, 1). Injected so tests can seed it. */
@@ -80,17 +89,20 @@ export interface Round {
 export interface WireSnapshot {
   g: string;
   p: [x: number, y: number, alive: 0 | 1, facing: number, name: string, peerId: string][];
-  b: [x: number, y: number, fuse: number][];
-  f: number[];
+  b: string;
+  f: string;
   c: number;
   m: string;
   o: 0 | 1;
   w: number[];
   sd: 0 | 1;
+  op: [board: number, bots: number, powerUps: number, dropRate: number]; // see encodeOptions
 }
 
 /** A decoded snapshot, ready to draw. */
 export interface SnapshotView {
+  board: BoardSize;
+  options: GameOptions;
   grid: string;
   players: { x: number; y: number; alive: boolean; facing: number; name: string; peerId: string }[];
   bombs: { x: number; y: number; fuse: number }[];

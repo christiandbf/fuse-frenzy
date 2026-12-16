@@ -1,5 +1,5 @@
 /*
- * Online play: a Room with one Host and up to three Guests, found by its Room code.
+ * Online play: a Room with one Host and up to seven Guests (MAX_PLAYERS - 1), found by its Room code.
  * src/net/ is the only code that talks to the network, and this file is its
  * single entry point: main.ts imports nothing else from src/net/.
  *
@@ -22,7 +22,8 @@
  *   replies {k:'taken'} and the new Host picks another code.
  *
  * Direct messages (JSON):
- *   state channel    Host -> Guest {q:seq, s:snapshot or null} (see encodeSnapshot)
+ *   state channel    Host -> Guest {q:seq, s:snapshot} (see encodeSnapshot), or between
+ *                    rounds {q:seq, s:null, o:options} (see encodeOptions)
  *                    Guest -> Host {q:seq, d:direction 0-4, b:bomb press counter}
  *   control channel  either way {t:'bye'} when leaving
  * Everything received is untrusted: readGuestIntent and decodeSnapshot validate it.
@@ -134,6 +135,8 @@ interface GuestRoom {
   searchingSince: number;
   timers: ReturnType<typeof setInterval>[];
   snapshot: WireSnapshot | null;
+  /** The Room's options as sent before the first round (unvalidated). */
+  lobbyOptions: unknown;
   snapshotSeq: number;
   inputSeq: number;
   input: { d: number; b: number };
@@ -165,7 +168,9 @@ export const isValidRoomCode = (code: string): boolean => ROOM_CODE_PATTERN.test
 /* ---------- handshake encryption ---------- */
 
 const utf8 = new TextEncoder();
-const GUEST_ID = /^[a-z0-9]{16}$/;
+/** Guest ids only need to be unique within one Room, and every snapshot names each Guest's: keep them short. */
+const GUEST_ID_LENGTH = 8;
+const GUEST_ID = new RegExp(`^[a-z0-9]{${GUEST_ID_LENGTH}}$`);
 /** Room for machines with many network interfaces; a sealed join still fits MAX_MESSAGE_LENGTH. */
 export const MAX_SDP_LENGTH = 12_000;
 
@@ -394,7 +399,7 @@ async function answerRequest(host: HostRoom, data: string): Promise<string | nul
   }
 }
 
-/** Connected Guests in the order they connected, at most three: these get Seats 2-4. */
+/** Connected Guests in the order they connected, at most MAX_PLAYERS - 1: these get the Seats after the Host's. */
 export function onlineGuests(): OnlineGuest[] {
   if (room?.role !== 'host') return [];
   return [...room.guests.values()]
@@ -420,9 +425,14 @@ export function readGuestIntent(guestId: string): Intent | null {
   };
 }
 
-export function publishSnapshot(snapshot: WireSnapshot | null): void {
+/**
+ * Send the round to every Guest. With no round yet, send the Room's options
+ * instead, so Guests waiting for the first round can see them.
+ */
+export function publishSnapshot(snapshot: WireSnapshot | null, options: WireSnapshot['op']): void {
   if (room?.role !== 'host') return;
-  const message = JSON.stringify({ q: ++room.snapshotSeq, s: snapshot });
+  const seq = ++room.snapshotSeq;
+  const message = JSON.stringify(snapshot ? { q: seq, s: snapshot } : { q: seq, s: null, o: options });
   for (const guest of room.guests.values()) guest.link?.sendState(message);
 }
 
@@ -456,6 +466,7 @@ export async function joinRoom(code: string, playerName: string): Promise<void> 
     searchingSince: 0,
     timers: [],
     snapshot: null,
+    lobbyOptions: null,
     snapshotSeq: -1,
     inputSeq: 0,
     input: { d: DIRECTION.NONE, b: 0 },
@@ -477,7 +488,7 @@ async function startAttempt(guest: GuestRoom): Promise<void> {
   /** This attempt is still the one in play: not superseded, left or ended. */
   const current = () => room === guest && guest.attempt === attempt && isLive(guest.status);
   Object.assign(guest, {
-    id: randomId(16),
+    id: randomId(GUEST_ID_LENGTH),
     requestId: randomId(REQUEST_ID_LENGTH),
     request: '',
     link: null,
@@ -502,6 +513,7 @@ async function startAttempt(guest: GuestRoom): Promise<void> {
       if (!current() || !message || typeof message.q !== 'number' || message.q <= guest.snapshotSeq) return;
       guest.snapshotSeq = message.q;
       guest.snapshot = (message.s ?? null) as WireSnapshot | null; // decodeSnapshot validates it
+      guest.lobbyOptions = message.o ?? null; // decodeOptions validates it
     },
     onControl: text => {
       if (current() && parse(text)?.t === 'bye') endGuest(guest, 'host-left');
@@ -625,6 +637,9 @@ export { type ConnectionDiagnostics, formatDiagnostics };
 
 /** The Host's latest snapshot, unvalidated (decodeSnapshot checks it). */
 export const hostSnapshot = (): WireSnapshot | null => (room?.role === 'guest' ? room.snapshot : null);
+
+/** The Room's options as the Host sent them before the first round, unvalidated (decodeOptions checks them). */
+export const hostLobbyOptions = (): unknown => (room?.role === 'guest' ? room.lobbyOptions : null);
 
 /** This Guest's id, as the Host's snapshots name it. */
 export const myPeerId = (): string | null => (room?.role === 'guest' ? room.id : null);

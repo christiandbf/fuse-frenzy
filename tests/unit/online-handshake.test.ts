@@ -60,7 +60,7 @@ describe('join request size', () => {
     const { key } = await roomSecrets('ABCD');
     let sdp = '';
     while (sdp.length < MAX_SDP_LENGTH) sdp += String.fromCharCode(33 + Math.floor(Math.random() * 94));
-    const sealed = await seal(key, { k: 'join', id: 'a'.repeat(16), n: 'x'.repeat(16), sdp });
+    const sealed = await seal(key, { k: 'join', id: 'a'.repeat(8), n: 'x'.repeat(16), sdp });
     expect(sealed.length).toBeLessThanOrEqual(MAX_MESSAGE_LENGTH);
     expect((await unseal(key, sealed))?.sdp).toBe(sdp);
   });
@@ -84,7 +84,7 @@ describe('Host', () => {
     const { key } = await roomSecrets(code);
     const join = await seal(key, {
       k: 'join',
-      id: 'b'.repeat(16),
+      id: 'b'.repeat(8),
       n: 'Luis',
       sdp: 'x'.repeat(MAX_SDP_LENGTH + 1),
     });

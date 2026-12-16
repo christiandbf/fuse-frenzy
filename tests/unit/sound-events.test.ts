@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { COLS, ROWS, TILE } from '../../src/config';
+import { BOARD_SIZES, DEFAULT_OPTIONS, TILE } from '../../src/config';
 import type { SnapshotView } from '../../src/types';
 import { soundEvents } from '../../src/ui/sound-events';
 
+const { cols: COLS, rows: ROWS } = BOARD_SIZES.normal;
 const at = (x: number, y: number) => y * COLS + x;
 
 function view(changes: Partial<SnapshotView> = {}): SnapshotView {
   return {
+    board: BOARD_SIZES.normal,
+    options: DEFAULT_OPTIONS,
     grid: TILE.FLOOR.repeat(COLS * ROWS),
     players: [
       { x: 1, y: 1, alive: true, facing: 0, name: 'You', peerId: '' },

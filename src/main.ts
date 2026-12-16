@@ -7,8 +7,16 @@
 
 import './styles.css';
 import {
+  botsToSeat,
+  DEFAULT_OPTIONS,
+  decodeOptions,
+  describeOptions,
+  encodeOptions,
+  type GameOptions,
+  MAX_LOCAL_PLAYERS,
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
+  MIN_PLAYERS,
   MODE,
   type Mode,
   ONLINE,
@@ -23,6 +31,7 @@ import {
   formatDiagnostics,
   guestDiagnostics,
   guestStatus,
+  hostLobbyOptions,
   hostSnapshot,
   isInRoom,
   isValidRoomCode,
@@ -50,6 +59,7 @@ import {
   setLocalInputListener,
 } from './ui/input';
 import { bindMenuSounds } from './ui/menu-sounds';
+import { bindOptionsForm, readOptions } from './ui/options-form';
 import { decodeSnapshot, drawFrame, initRenderer, resetDisplayPositions } from './ui/render';
 import { type SoundEventKind, soundEvents } from './ui/sound-events';
 
@@ -61,7 +71,8 @@ function $<T extends HTMLElement = HTMLElement>(id: string): T {
 
 let mode: Mode | null = null; // null while the menu is shown
 let round: Round | null = null; // the round in progress (host and local modes only)
-let wins = [0, 0, 0, 0]; // rounds won per seat this session
+let options: GameOptions = DEFAULT_OPTIONS; // read from the menu when a session starts, fixed until it ends
+let wins = newWins(); // rounds won per seat this session
 let lastView: SnapshotView | null = null; // the snapshot drawn last frame, to hear what changed
 const recentSounds: SoundEventKind[] = []; // for end-to-end tests
 const MAX_RECENT_SOUNDS = 100;
@@ -70,6 +81,10 @@ const MAX_SOUND_GAP_MS = 250;
 let lastSoundsAt = 0;
 
 /* ---------- sessions ---------- */
+
+function newWins(): number[] {
+  return Array.from({ length: MAX_PLAYERS }, () => 0);
+}
 
 function showGameScreen(): void {
   $('menu').hidden = true;
@@ -89,7 +104,8 @@ function showMenu(): void {
 
 function beginLocalSession(localMode: typeof MODE.SOLO | typeof MODE.DUO): void {
   mode = localMode;
-  wins = [0, 0, 0, 0];
+  options = localOptions(readOptions(), localMode === MODE.SOLO ? 1 : 2);
+  wins = newWins();
   showGameScreen();
   startRound();
 }
@@ -107,8 +123,9 @@ async function beginOnlineSession(asHost: boolean): Promise<void> {
     if (asHost) await createRoom();
     else await joinRoom(code, playerName());
     mode = asHost ? MODE.HOST : MODE.GUEST;
+    if (asHost) options = readOptions(); // a Guest gets the Host's options from the snapshots
     round = null;
-    wins = [0, 0, 0, 0];
+    wins = newWins();
     resetLocalBombPresses(0);
     resetDisplayPositions();
     showGameScreen();
@@ -126,6 +143,15 @@ async function beginOnlineSession(asHost: boolean): Promise<void> {
   setOnlineButtonsEnabled(true);
 }
 
+/**
+ * Options for a game on this device: the bot count becomes the number that
+ * will play, at most MAX_LOCAL_PLAYERS Seats in all and always one opponent.
+ */
+function localOptions(chosen: GameOptions, humans: number): GameOptions {
+  const bots = Math.max(MIN_PLAYERS - humans, botsToSeat(chosen.bots, humans, MAX_LOCAL_PLAYERS));
+  return { ...chosen, bots };
+}
+
 const ONLINE_READY = 'Create a room and share its code, or type a code to join one.';
 const NO_RELAYS = "Couldn't reach the online relays. Check your internet connection and try again.";
 
@@ -137,8 +163,15 @@ function setOnlineButtonsEnabled(enabled: boolean): void {
   $<HTMLButtonElement>('join').disabled = !enabled;
 }
 
-/** Fill the seats for the current mode (humans first, then bots) and start a round. */
+/** Start a round, if the current mode has enough Seats for one. */
 function startRound(): void {
+  const seats = seatsForRound();
+  if (seats.length < MIN_PLAYERS) return;
+  round = createRound(seats, { endWhenNoHumans: mode === MODE.SOLO, options });
+}
+
+/** The Seats for the next round: humans first, then as many Bots as the options and free Seats allow. */
+function seatsForRound(): Seat[] {
   const local = (slot: LocalSlot) =>
     ({ kind: 'local', id: slot, bombPresses: localBombPresses(slot) }) as const;
   let seats: Seat[];
@@ -159,13 +192,15 @@ function startRound(): void {
       ),
     ];
   } else {
-    return; // guests never start rounds
+    return []; // guests never start rounds
   }
 
-  while (seats.length < MAX_PLAYERS) {
+  const maxSeats = mode === MODE.HOST ? MAX_PLAYERS : MAX_LOCAL_PLAYERS;
+  const bots = botsToSeat(options.bots, seats.length, maxSeats);
+  for (let bot = 0; bot < bots; bot++) {
     seats.push({ name: `Bot ${PLAYER_COLOR_NAMES[seats.length]}`, kind: 'bot' });
   }
-  round = createRound(seats, { endWhenNoHumans: mode === MODE.SOLO });
+  return seats;
 }
 
 /* ---------- simulation loop ---------- */
@@ -191,7 +226,7 @@ function tick(): void {
 
   if (mode === MODE.HOST && isInRoom() && now - lastSnapshotAt > ONLINE.snapshotIntervalMs) {
     lastSnapshotAt = now;
-    publishSnapshot(round ? encodeSnapshot(round, wins) : null);
+    publishSnapshot(round ? encodeSnapshot(round, wins) : null, encodeOptions(options));
   }
 }
 
@@ -202,13 +237,35 @@ function updateHud(view: SnapshotView | null): void {
   if (view?.suddenDeath && !view.over) message += ' ⚠ Sudden death!';
   $('status').textContent = message;
 
-  const canStart = mode === MODE.HOST ? !round || round.over : mode === MODE.GUEST ? false : !!round?.over;
+  const enoughSeats = mode === MODE.HOST ? seatsForRound().length >= MIN_PLAYERS : true;
+  const canStart =
+    mode === MODE.HOST ? (!round || round.over) && enoughSeats : mode === MODE.GUEST ? false : !!round?.over;
   const startButton = $<HTMLButtonElement>('start');
   startButton.hidden = mode === MODE.GUEST;
   startButton.disabled = !canStart;
   startButton.textContent = round ? 'Next round' : 'Start round';
 
+  $('options').textContent = optionsSummary(view);
+
   updateScoreboard(view);
+}
+
+/** The options line: the Room's or this game's options, with the Bots actually seated once a round is on. */
+function optionsSummary(view: SnapshotView | null): string {
+  if (mode !== MODE.GUEST) {
+    return describeOptions(options, round?.players.filter(player => player.kind === 'bot').length);
+  }
+  if (view) {
+    // Only the Host (Seat 0) and Bots have no peer id.
+    const seatedBots = view.players.slice(1).filter(player => !player.peerId).length;
+    return describeOptions(view.options, seatedBots);
+  }
+  try {
+    const lobby = hostLobbyOptions();
+    return lobby ? describeOptions(decodeOptions(lobby)) : '';
+  } catch {
+    return ''; // bad options from the Host: show nothing rather than guess
+  }
 }
 
 /** A guest's own seat in the view, or -1 while they are a Spectator. */
@@ -221,7 +278,11 @@ function statusMessage(view: SnapshotView | null): string {
     const playerCount = onlineGuests().length + 1;
     const reachable = relaysReachable() ? '' : 'Reconnecting to the relays: new guests must wait. ';
     const prefix = `Room code: ${roomCode} · ${playerCount}/${MAX_PLAYERS} players. ${reachable}`;
-    if (!round) return `${prefix}Press Start when everyone is in (bots fill empty seats).`;
+    if (!round) {
+      if (seatsForRound().length < MIN_PLAYERS)
+        return `${prefix}Waiting for someone to join (no bots in this room).`;
+      return `${prefix}Press Start when everyone is in.`;
+    }
     return prefix + (round.over ? round.message : '');
   }
 
@@ -336,6 +397,7 @@ function frame(now: number): void {
 /* ---------- startup ---------- */
 
 initRenderer($<HTMLCanvasElement>('c'));
+bindOptionsForm();
 const toggleMute = bindMenuSounds($<HTMLButtonElement>('mute'));
 
 $('solo').onclick = () => beginLocalSession(MODE.SOLO);
