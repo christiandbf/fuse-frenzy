@@ -6,10 +6,17 @@ import {
   DIRECTION,
   type GameOptions,
   isPowerUp,
+  RULES,
   spawnPoints,
   TILE,
 } from '../../src/config';
-import { createRound, encodeSnapshot, simulateStep, suddenDeathOrder } from '../../src/sim/simulation';
+import {
+  createRound,
+  encodeSnapshot,
+  nextRoundReady,
+  simulateStep,
+  suddenDeathOrder,
+} from '../../src/sim/simulation';
 import type { Intent, Round, Seat } from '../../src/types';
 
 /** Deterministic random numbers in [0, 1), so every run plays the same rounds. */
@@ -264,5 +271,124 @@ describe('humans', () => {
     intent.direction = DIRECTION.RIGHT; // spawn corner is always clear
     for (let tick = 0; tick < 20; tick++) simulateStep(round, TICK, () => intent);
     expect(round.players[0]?.x).toBeGreaterThan(1);
+  });
+});
+
+describe('celebration', () => {
+  /** You (seat 0, local) and three bots, through the countdown: the bots are then knocked out, so you win. */
+  function winAsHuman(intent: { direction: Intent['direction'] | null }) {
+    const round = createRound([{ name: 'You', kind: 'local', id: 0 }, ...bots().slice(1)], {
+      endWhenNoHumans: false,
+      rng: seededRng(1),
+    });
+    const readIntent = (): Intent | null =>
+      intent.direction === null ? null : { direction: intent.direction, bombPresses: 0 };
+    for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, readIntent);
+    round.bombs.push({ x: 1, y: 3, fuse: 2, range: 2, owner: 0 });
+    round.flames.set(round.board.cols * 5 + 5, 0.4);
+    // The last bot falls on a flame to your right.
+    for (const bot of round.players.slice(1, 3)) bot.alive = false;
+    const last = round.players[3] as Round['players'][number];
+    last.x = last.targetX = 4;
+    last.y = last.targetY = 1;
+    round.flames.set(round.board.cols + 4, 0.4);
+    const step = (ticks = 1) => {
+      for (let i = 0; i < ticks; i++) simulateStep(round, TICK, readIntent);
+    };
+    step();
+    return { round, step };
+  }
+
+  test('a win clears every flame and bomb, and the winner faces where the last opponent fell', () => {
+    const { round } = winAsHuman({ direction: DIRECTION.NONE });
+    expect(round).toMatchObject({ over: true, winner: 0 });
+    expect(round.bombs).toEqual([]);
+    expect(round.flames.size).toBe(0);
+    expect(round.celebration?.name).toBeNull();
+    expect(round.players[0]?.facing).toBe(DIRECTION.RIGHT);
+  });
+
+  test('a fresh press picks, and the first pick is final', () => {
+    const intent = { direction: DIRECTION.NONE as Intent['direction'] };
+    const { round, step } = winAsHuman(intent);
+    step(10);
+    intent.direction = DIRECTION.UP;
+    step();
+    expect(round.celebration?.name).toBe('shush');
+    intent.direction = DIRECTION.LEFT;
+    step();
+    expect(round.celebration?.name).toBe('shush');
+  });
+
+  test.each([
+    [DIRECTION.UP, 'shush'],
+    [DIRECTION.RIGHT, 'kneeSlide'],
+    [DIRECTION.DOWN, 'calmDown'],
+    [DIRECTION.LEFT, 'robotDance'],
+  ] as const)('direction %i picks %s', (direction, name) => {
+    const intent = { direction: DIRECTION.NONE as Intent['direction'] };
+    const { round, step } = winAsHuman(intent);
+    step(5);
+    intent.direction = direction;
+    step();
+    expect(round.celebration?.name).toBe(name);
+  });
+
+  test('a key still held from play does not pick; the default plays when time is up', () => {
+    const { round, step } = winAsHuman({ direction: DIRECTION.UP });
+    step(Math.floor(RULES.celebrationPickSeconds / TICK) - 5);
+    expect(round.celebration?.name).toBeNull();
+    step(10);
+    expect(round.celebration).toMatchObject({ name: 'robotDance' });
+  });
+
+  test('a winner who disconnects gets the default', () => {
+    const intent = { direction: DIRECTION.NONE as Intent['direction'] | null };
+    const { round, step } = winAsHuman(intent);
+    intent.direction = null;
+    step(Math.ceil(RULES.celebrationPickSeconds / TICK) + 1);
+    expect(round.celebration?.name).toBe('robotDance');
+  });
+
+  test('a winning bot picks after a pause, any of the four', () => {
+    const picks = new Set<string>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const round = createRound(bots(2), { endWhenNoHumans: false, rng: seededRng(seed) });
+      for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, noHumans);
+      (round.players[1] as Round['players'][number]).alive = false;
+      simulateStep(round, TICK, noHumans);
+      for (let tick = 0; tick < Math.floor(RULES.botCelebrationPickSeconds / TICK) - 2; tick++) {
+        simulateStep(round, TICK, noHumans);
+      }
+      expect(round.celebration?.name).toBeNull();
+      for (let tick = 0; tick < 5; tick++) simulateStep(round, TICK, noHumans);
+      expect(round.celebration?.name).not.toBeNull();
+      picks.add(round.celebration?.name ?? '');
+    }
+    expect([...picks].sort()).toEqual(['calmDown', 'kneeSlide', 'robotDance', 'shush']);
+  });
+
+  test('the next round waits until the celebration has played', () => {
+    const intent = { direction: DIRECTION.NONE as Intent['direction'] };
+    const { round, step } = winAsHuman(intent);
+    expect(nextRoundReady(round)).toBe(false);
+    step(5);
+    intent.direction = DIRECTION.DOWN;
+    step();
+    expect(nextRoundReady(round)).toBe(false);
+    step(Math.floor(RULES.celebrationSeconds / TICK) - 5);
+    expect(nextRoundReady(round)).toBe(false);
+    step(10);
+    expect(nextRoundReady(round)).toBe(true);
+  });
+
+  test('a draw has no celebration and the next round can start at once', () => {
+    const round = createRound(bots(2), { endWhenNoHumans: false, rng: seededRng(1) });
+    for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, noHumans);
+    expect(nextRoundReady(round)).toBe(false); // still playing
+    for (const bot of round.players) bot.alive = false;
+    simulateStep(round, TICK, noHumans);
+    expect(round).toMatchObject({ over: true, winner: -1, celebration: null });
+    expect(nextRoundReady(round)).toBe(true);
   });
 });

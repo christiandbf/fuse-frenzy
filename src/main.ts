@@ -46,7 +46,7 @@ import {
   readGuestIntent,
   relaysReachable,
 } from './net/online';
-import { createRound, encodeSnapshot, simulateStep } from './sim/simulation';
+import { createRound, encodeSnapshot, nextRoundReady, simulateStep } from './sim/simulation';
 import type { Player, Round, Seat, SnapshotView, WireSnapshot } from './types';
 import { playSoundEvents } from './ui/audio';
 import {
@@ -163,8 +163,9 @@ function setOnlineButtonsEnabled(enabled: boolean): void {
   $<HTMLButtonElement>('join').disabled = !enabled;
 }
 
-/** Start a round, if the current mode has enough Seats for one. */
+/** Start a round, if the current mode has enough Seats for one and the last round's Celebration has played. */
 function startRound(): void {
+  if (round && !nextRoundReady(round)) return;
   const seats = seatsForRound();
   if (seats.length < MIN_PLAYERS) return;
   round = createRound(seats, { endWhenNoHumans: mode === MODE.SOLO, options });
@@ -239,7 +240,11 @@ function updateHud(view: SnapshotView | null): void {
 
   const enoughSeats = mode === MODE.HOST ? seatsForRound().length >= MIN_PLAYERS : true;
   const canStart =
-    mode === MODE.HOST ? (!round || round.over) && enoughSeats : mode === MODE.GUEST ? false : !!round?.over;
+    mode === MODE.HOST
+      ? (!round || nextRoundReady(round)) && enoughSeats
+      : mode === MODE.GUEST
+        ? false
+        : !!round && nextRoundReady(round);
   const startButton = $<HTMLButtonElement>('start');
   startButton.hidden = mode === MODE.GUEST;
   startButton.disabled = !canStart;

@@ -58,7 +58,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 | `src/main.ts`            | Menus, HUD, sessions, the simulation loop and the render loop.                                                                   |
 | `tests/unit/`            | Vitest tests.                                                                                                                    |
 | `tests/e2e/`             | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                                                 |
-| `GLOSSARY.md`            | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Seat, Bot, Idle robot, Board, Bomb, Flame, Power-up, Sudden death. |
+| `GLOSSARY.md`            | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Celebration, Seat, Bot, Idle robot, Board, Bomb, Flame, Power-up, Sudden death. |
 | `docs/adr/`              | Architecture decisions.                                                                                                          |
 
 To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULES` in `src/config.ts`.
@@ -75,6 +75,7 @@ Players pick per-game options under **Advanced options** on the menu: board size
 - **Grid model.** Tiles: `#` wall, `+` crate, `.` floor, `B/R/S` power-ups (bomb count, range, speed). Players move from tile to tile with interpolation (`movePlayer`).
 - **Bots.** `chooseBotMove` uses breadth-first search to escape danger, collect power-ups, or reach a bomb spot with a safe retreat.
 - **Sudden death.** After 90 s walls close in along `round.suddenDeathTiles`, ring by ring, taking the same time (`RULES.suddenDeathSeconds`) on either board.
+- **Celebrations.** When a Round has a winner, every Flame and Bomb is cleared, the board dims, and the winner has `RULES.celebrationPickSeconds` to pick a Celebration with a fresh press of their own direction keys (↑ Shush, → Knee slide, ↓ Calm down, ← Robot dance); a key still held from play doesn't count, and Robot dance plays if nothing is picked. A winning Bot picks at random. The pick is sim state (`round.celebration`), so it reaches Guests in the snapshot (`ce`) and a Guest picks with the input they already send; the animation is drawn from it in `render.ts`. Next round unlocks `RULES.celebrationSeconds` after the Celebration starts (`nextRoundReady`).
 - **Sound.** Game sounds come from comparing consecutive decoded snapshots (`soundEvents`), so every mode hears the same events with nothing added to the snapshot. Sounds are synthesised in code (no audio files) and unlock on the first click or key press; the mute choice is saved in `localStorage`.
 - **Test hooks.** `window.fuseFrenzy` exposes the live `round`, `wins`, `roomCode` and the latest `sounds` events (read-only) for E2E tests and the console. E2E tests set `window.fuseFrenzyNet` before the page loads to swap the public relays and ICE servers for a local stand-in (see `src/net/online.ts`).
 

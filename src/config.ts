@@ -131,7 +131,35 @@ export const RULES = {
   suddenDeathSeconds: 51, // how long the walls take to fill the board, whatever its size
   suddenDeathWarning: 85, // seconds when the HUD starts warning
   botSuddenDeathLookahead: { fromTime: 88, seconds: 3.5 }, // bots avoid tiles walled within this time
+
+  celebrationPickSeconds: 2, // the winner's time to pick a Celebration before the default plays
+  botCelebrationPickSeconds: 0.7, // a winning Bot "thinks" this long before picking
+  celebrationSeconds: 3, // Next round waits this long after a Celebration starts
 } as const;
+
+/* ---------- celebrations ---------- */
+
+/** What a Round's winner can perform once it is over. The wire sends the position in this list. */
+export const CELEBRATIONS = ['shush', 'kneeSlide', 'calmDown', 'robotDance'] as const;
+export type CelebrationName = (typeof CELEBRATIONS)[number];
+
+export const CELEBRATION_LABELS: Record<CelebrationName, string> = {
+  shush: 'Shush',
+  kneeSlide: 'Knee slide',
+  calmDown: 'Calm down',
+  robotDance: 'Robot dance',
+};
+
+/** The direction the winner presses to pick each Celebration. */
+export const CELEBRATION_BY_DIRECTION: Readonly<Record<MovingDirection, CelebrationName>> = {
+  [DIRECTION.UP]: 'shush',
+  [DIRECTION.RIGHT]: 'kneeSlide',
+  [DIRECTION.DOWN]: 'calmDown',
+  [DIRECTION.LEFT]: 'robotDance',
+};
+
+/** Plays when a human winner picks nothing in time: the friendly one. */
+export const DEFAULT_CELEBRATION: CelebrationName = 'robotDance';
 
 /* ---------- game options ---------- */
 

@@ -6,14 +6,22 @@
 import {
   BOARD_SIZES,
   type BoardSize,
+  CELEBRATION_BY_DIRECTION,
+  CELEBRATION_LABELS,
+  CELEBRATIONS,
+  type CelebrationName,
   DIRECTION,
   DIRECTION_VECTORS,
+  type Direction,
   decodeOptions,
   isDirection,
   isFixedWall,
   isPowerUp,
+  MOVING_DIRECTIONS,
+  type MovingDirection,
   PLAYER_COLORS,
   type PowerUpTile,
+  RULES,
   sanitizeName,
   TILE,
   TILE_SIZE,
@@ -42,6 +50,8 @@ const COLORS = {
   flameOuter: '#ff7a1a',
   flameInner: '#ffe66d',
   visor: '#10131f',
+  dim: 'rgba(8, 10, 20, 0.6)',
+  label: 'rgba(16, 19, 31, 0.85)',
 };
 const POWER_UP_ICONS: Record<PowerUpTile, string> = {
   [TILE.BOMB_UP]: '💣',
@@ -83,18 +93,19 @@ export function decodeSnapshot(wire: WireSnapshot | null): SnapshotView | null {
     tiles[index] = sent.charAt(i);
   });
   const grid = tiles.join('');
+  const players = wire.p.map(([x, y, alive, facing, name, peerId]) => ({
+    x: Number(x),
+    y: Number(y),
+    alive: !!alive,
+    facing: Number(facing),
+    name: sanitizeName(name),
+    peerId: String(peerId),
+  }));
   return {
     board,
     options,
     grid,
-    players: wire.p.map(([x, y, alive, facing, name, peerId]) => ({
-      x: Number(x),
-      y: Number(y),
-      alive: !!alive,
-      facing: Number(facing),
-      name: sanitizeName(name),
-      peerId: String(peerId),
-    })),
+    players,
     bombs: unpackBombs(board, String(wire.b)),
     flames: unpackTileSet(board, String(wire.f)),
     countdown: Number(wire.c) || 0,
@@ -102,7 +113,18 @@ export function decodeSnapshot(wire: WireSnapshot | null): SnapshotView | null {
     over: !!wire.o,
     wins: wire.p.map((_, seat) => Number(wire.w[seat]) || 0),
     suddenDeath: !!wire.sd,
+    celebration: decodeCelebration(wire.ce, players),
   };
+}
+
+/** The snapshot's ce entry (see encodeSnapshot), or null if absent or not about a living player. */
+function decodeCelebration(ce: unknown, players: SnapshotView['players']): SnapshotView['celebration'] {
+  if (!Array.isArray(ce) || ce.length !== 3) return null;
+  const [seat, id, seconds] = ce.map(Number) as [number, number, number];
+  if (!Number.isInteger(seat) || !players[seat]?.alive) return null;
+  if (!Number.isInteger(id) || id < 0 || id > CELEBRATIONS.length) return null;
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return { seat, name: id === 0 ? null : (CELEBRATIONS[id - 1] as CelebrationName), seconds };
 }
 
 export interface DrawOptions {
@@ -127,12 +149,15 @@ export function drawFrame(
   if (!view) return;
   for (const bomb of view.bombs) drawBomb(bomb, seconds);
   for (const index of view.flames) drawFlame(index, seconds);
+  const { celebration } = view;
   view.players.forEach((player, seat) => {
     if (!player.alive) return;
     const position = smoothPosition(seat, player, smoothing);
+    if (seat === celebration?.seat) return; // drawn on top of the dimmed board
     const color = PLAYER_COLORS[seat] ?? '#fff';
     drawRobot(position.x, position.y, player.facing, color, player.peerId === highlightPeerId);
   });
+  if (celebration) drawCelebration(view, celebration, seconds);
   if (view.countdown > 0) drawCountdown(view.countdown);
 }
 
@@ -223,27 +248,260 @@ function drawRobot(
 ): void {
   const x = tileXPos * TILE_SIZE + HALF_TILE;
   const y = tileYPos * TILE_SIZE + HALF_TILE;
-  const [dx, dy] = DIRECTION_VECTORS[isDirection(facing) ? facing : DIRECTION.DOWN];
-
-  // antenna
-  ctx.strokeStyle = '#ddd';
-  ctx.lineWidth = 2;
-  line(x, y - 14, x, y - 21);
-  circle(x, y - 22, 3, color);
-  // body and visor; the visor and eyes shift towards the facing direction
-  roundedRect(x - 14, y - 15, 28, 30, 11, color);
-  roundedRect(x - 10 + dx * 3, y - 9 + dy * 3, 20, 11, 5, COLORS.visor);
-  circle(x - 4 + dx * 4, y - 4 + dy * 3, 2.5, '#fff');
-  circle(x + 4 + dx * 4, y - 4 + dy * 3, 2.5, '#fff');
-
+  drawRobotAt(x, y, facing, color);
   if (highlighted) {
     ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
     ctx.strokeRect(x - 18, y - 18, 36, 36);
   }
 }
 
+/** A robot centred on pixel (x, y), optionally tilted by `tilt` radians. */
+function drawRobotAt(x: number, y: number, facing: number, color: string, antenna = color, tilt = 0): void {
+  const [dx, dy] = DIRECTION_VECTORS[isDirection(facing) ? facing : DIRECTION.DOWN];
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  // antenna
+  ctx.strokeStyle = '#ddd';
+  ctx.lineWidth = 2;
+  line(0, -14, 0, -21);
+  circle(0, -22, 3, antenna);
+  // body and visor; the visor and eyes shift towards the facing direction
+  roundedRect(-14, -15, 28, 30, 11, color);
+  roundedRect(-10 + dx * 3, -9 + dy * 3, 20, 11, 5, COLORS.visor);
+  circle(-4 + dx * 4, -4 + dy * 3, 2.5, '#fff');
+  circle(4 + dx * 4, -4 + dy * 3, 2.5, '#fff');
+  ctx.restore();
+}
+
 function drawCountdown(count: number): void {
   centredText(String(count), canvas.width / 2, canvas.height / 2, 'bold 90px system-ui', '#fff');
+}
+
+/* ---------- celebration ---------- */
+
+type ViewCelebration = NonNullable<SnapshotView['celebration']>;
+
+/** How long a knee slide travels before the arms go up, in seconds. */
+const KNEE_SLIDE_SECONDS = 0.8;
+/** Most tiles a knee slide covers. */
+const KNEE_SLIDE_TILES = 3;
+
+/**
+ * Celebration seconds, smoothed between snapshots: a Guest gets a new value
+ * only every ~60 ms, so it runs on by the local clock until the next one.
+ */
+let celebrationClock = { name: '' as string | null, sent: -1, at: 0 };
+function celebrationSeconds({ name, seconds }: ViewCelebration, now: number): number {
+  if (name !== celebrationClock.name || seconds !== celebrationClock.sent) {
+    celebrationClock = { name, sent: seconds, at: now };
+  }
+  return seconds + Math.min(Math.max(0, now - celebrationClock.at), 0.15);
+}
+
+/** The board dims, and the winner picks or performs their Celebration on top of it. */
+function drawCelebration(view: SnapshotView, celebration: ViewCelebration, now: number): void {
+  const player = view.players[celebration.seat];
+  const position = displayPositions[celebration.seat];
+  if (!player || !position) return;
+  fillRect(0, 0, canvas.width, canvas.height, COLORS.dim);
+
+  const x = position.x * TILE_SIZE + HALF_TILE;
+  const y = position.y * TILE_SIZE + HALF_TILE;
+  const color = PLAYER_COLORS[celebration.seat] ?? '#fff';
+  const elapsed = celebrationSeconds(celebration, now);
+  switch (celebration.name) {
+    case null:
+      drawPicker(x, y, player, color, elapsed, now);
+      break;
+    case 'shush':
+      drawShush(x, y, player.facing, color, elapsed, now);
+      break;
+    case 'kneeSlide':
+      drawKneeSlide(view, position, player.facing, color, elapsed, now);
+      break;
+    case 'calmDown':
+      drawCalmDown(x, y, color, now);
+      break;
+    case 'robotDance':
+      drawRobotDance(x, y, color, now);
+      break;
+  }
+}
+
+/** A ring around the winner that empties as the pick window runs out, and the four choices mid-board. */
+function drawPicker(
+  x: number,
+  y: number,
+  player: SnapshotView['players'][number],
+  color: string,
+  elapsed: number,
+  now: number,
+): void {
+  const left = Math.max(0, 1 - elapsed / RULES.celebrationPickSeconds);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y, 26, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
+  ctx.stroke();
+  drawRobotAt(x, y + Math.sin(now * 6) * 2, player.facing, color);
+
+  const centreX = canvas.width / 2;
+  const centreY = canvas.height / 2;
+  roundedRect(centreX - 160, centreY - 78, 320, 156, 16, COLORS.label);
+  // fillText: the name comes from another player
+  centredText(`${player.name}, pick a celebration!`, centreX, centreY - 54, 'bold 17px system-ui', color);
+  for (const direction of MOVING_DIRECTIONS) {
+    const [dx, dy] = DIRECTION_VECTORS[direction];
+    const name = CELEBRATION_LABELS[CELEBRATION_BY_DIRECTION[direction]];
+    const text = dx < 0 ? `${ARROWS[direction]} ${name}` : dx > 0 ? `${name} ${ARROWS[direction]}` : name;
+    const labelY = centreY + 12 + dy * 34;
+    if (dy) {
+      centredText(ARROWS[direction], centreX, labelY, 'bold 16px system-ui', '#fff');
+      centredText(name, centreX, labelY + dy * 16, 'bold 15px system-ui', '#fff');
+    } else {
+      ctx.font = 'bold 15px system-ui';
+      ctx.textAlign = dx < 0 ? 'right' : 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(text, centreX + dx * 18, labelY);
+    }
+  }
+}
+
+const ARROWS: Record<MovingDirection, string> = {
+  [DIRECTION.UP]: '↑',
+  [DIRECTION.DOWN]: '↓',
+  [DIRECTION.LEFT]: '←',
+  [DIRECTION.RIGHT]: '→',
+};
+
+/** Where text floating "above" a robot goes: below it instead when the robot is near the top edge. */
+const NEAR_TOP = 70;
+const aboveOrBelow = (y: number, offset: number): number => (y < NEAR_TOP ? y + offset : y - offset);
+
+/** Provocative: a finger to the visor, facing where the last opponent fell. */
+function drawShush(x: number, y: number, facing: number, color: string, elapsed: number, now: number): void {
+  drawRobotAt(x, y, facing, color);
+  const [dx, dy] = DIRECTION_VECTORS[isDirection(facing) ? facing : DIRECTION.DOWN];
+  const raise = Math.min(1, elapsed / 0.3);
+  const fingerX = x + dx * 4;
+  const fingerY = y - 4 + dy * 3;
+  arm(x + 13, y + 10, fingerX + 2, fingerY + 18 - raise * 12, color);
+  roundedRect(fingerX - 3, fingerY + 2 - raise * 12, 6, 17, 3, '#fff');
+  const pulse = 1 + Math.sin(now * 5) * 0.12;
+  const bubbleY = aboveOrBelow(y, 44);
+  centredText('🤫', x, bubbleY, `${Math.round(26 * pulse)}px sans-serif`, '#fff');
+  const shh = 'Shhh…'.slice(0, 2 + (Math.floor(now * 3) % 4));
+  centredText(shh, x, y < NEAR_TOP ? bubbleY + 28 : y + 34, 'italic bold 16px system-ui', '#fff');
+}
+
+/** Slides along open floor on its knees, sparks behind, then both arms go up. */
+function drawKneeSlide(
+  view: SnapshotView,
+  position: { x: number; y: number },
+  facing: number,
+  color: string,
+  elapsed: number,
+  now: number,
+): void {
+  const [direction, tiles] = slideRun(view, position, facing);
+  const [dx, dy] = DIRECTION_VECTORS[direction];
+  const progress = Math.min(1, elapsed / KNEE_SLIDE_SECONDS);
+  const eased = 1 - (1 - progress) ** 3;
+  const x = (position.x + dx * tiles * eased) * TILE_SIZE + HALF_TILE;
+  const y = (position.y + dy * tiles * eased) * TILE_SIZE + HALF_TILE + 4; // lower: on its knees
+
+  if (progress < 1) {
+    for (let i = 1; i <= 6; i++) {
+      const back = i * 6;
+      const flicker = Math.sin(now * 50 + i) * 3;
+      circle(x - dx * back + dy * flicker, y + 12 - dy * back + dx * flicker, 4 - i * 0.5, COLORS.fuseSpark);
+    }
+  }
+  drawRobotAt(x, y, direction, color, color, progress < 1 ? -0.25 * dx : 0);
+  if (progress >= 1) {
+    const pump = Math.sin(now * 9) * 4;
+    arm(x - 12, y - 6, x - 20, y - 30 + pump, color);
+    arm(x + 12, y - 6, x + 20, y - 30 + pump, color);
+    centredText('🙌', x, aboveOrBelow(y, 46), '22px sans-serif', '#fff');
+  }
+}
+
+/** The direction to slide (the facing one, unless another has a longer run) and how many open tiles it has. */
+function slideRun(
+  view: SnapshotView,
+  position: { x: number; y: number },
+  facing: number,
+): [Direction, number] {
+  const start = [Math.round(position.x), Math.round(position.y)] as const;
+  const open = (direction: MovingDirection) => {
+    const [dx, dy] = DIRECTION_VECTORS[direction];
+    let tiles = 0;
+    while (tiles < KNEE_SLIDE_TILES) {
+      const tile = view.grid[tileIndex(view.board, start[0] + dx * (tiles + 1), start[1] + dy * (tiles + 1))];
+      if (tile !== TILE.FLOOR && !isPowerUp(tile)) break;
+      tiles++;
+    }
+    return tiles;
+  };
+  const first = isDirection(facing) && facing !== DIRECTION.NONE ? facing : DIRECTION.RIGHT;
+  let best: [Direction, number] = [first, open(first)];
+  for (const direction of MOVING_DIRECTIONS) {
+    const tiles = open(direction);
+    if (tiles > best[1]) best = [direction, tiles];
+  }
+  return best;
+}
+
+/** Provocative: both palms pumping down, "calma…" drifting up. */
+function drawCalmDown(x: number, y: number, color: string, now: number): void {
+  drawRobotAt(x, y, DIRECTION.DOWN, color);
+  const pump = Math.abs(Math.sin(now * 4)) * 8;
+  for (const side of [-1, 1]) {
+    arm(x + side * 12, y + 2, x + side * 22, y + 4 + pump, color);
+    roundedRect(x + side * 22 - 7, y + 4 + pump, 14, 5, 2, color); // flat palm, facing down
+  }
+  for (let i = 0; i < 3; i++) {
+    const phase = (now * 0.6 + i / 3) % 1;
+    ctx.globalAlpha = 1 - phase;
+    centredText('calma…', x, aboveOrBelow(y, 28 + phase * 44), 'italic bold 15px system-ui', '#fff');
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Steps side to side, turning on the beat, antenna flashing. */
+function drawRobotDance(x: number, y: number, color: string, now: number): void {
+  const beat = Math.floor(now * 4);
+  const facing = [DIRECTION.DOWN, DIRECTION.LEFT, DIRECTION.DOWN, DIRECTION.RIGHT][beat % 4];
+  const antenna = beat % 2 ? '#fff' : color;
+  const sway = Math.sin(now * Math.PI * 2) * 7;
+  const hop = -Math.abs(Math.sin(now * Math.PI * 4)) * 4;
+  drawRobotAt(x + sway, y + hop, facing ?? DIRECTION.DOWN, color, antenna, beat % 2 ? 0.2 : -0.2);
+  const notes = ['♪', '♫'];
+  for (let i = 0; i < 2; i++) {
+    const phase = (now * 0.8 + i / 2) % 1;
+    ctx.globalAlpha = 1 - phase;
+    const side = i ? 1 : -1;
+    centredText(
+      notes[i] ?? '♪',
+      x + side * (18 + phase * 10),
+      aboveOrBelow(y, 24 + phase * 30),
+      'bold 18px system-ui',
+      '#fff',
+    );
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** A robot arm: a thick rounded line in the robot's colour. */
+function arm(x1: number, y1: number, x2: number, y2: number, color: string): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  line(x1, y1, x2, y2);
+  ctx.lineCap = 'butt';
 }
 
 /* ---------- primitives ---------- */

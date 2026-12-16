@@ -8,7 +8,7 @@
  * The mute choice is kept in localStorage.
  */
 
-import type { PowerUpTile } from '../config';
+import type { CelebrationName, PowerUpTile } from '../config';
 import type { SoundEvent } from './sound-events';
 
 const MUTE_KEY = 'fuseFrenzy.muted';
@@ -191,6 +191,29 @@ function playCountdown(secondsLeft: number): void {
   else tone('square', 880, 880, 0.1, 0.35);
 }
 
+/** One cue for each Celebration as it starts. */
+function playCelebration(name: CelebrationName): void {
+  switch (name) {
+    case 'shush': // a long "shhh": high noise, fading slowly
+      noiseBurst('bandpass', 4200, 3000, 0.25, 1.1);
+      break;
+    case 'kneeSlide': // a swoosh along the grass, then a cheer of two rising notes
+      noiseBurst('bandpass', 600, 3500, 0.3, 0.7);
+      tone('triangle', 523, 523, 0.12, 0.18, 0.75);
+      tone('triangle', 784, 784, 0.14, 0.4, 0.9);
+      break;
+    case 'calmDown': // two slow, low, descending tones: "calm... down"
+      tone('sine', 330, 300, 0.25, 0.45);
+      tone('sine', 247, 196, 0.25, 0.7, 0.5);
+      break;
+    case 'robotDance': // a beepy arpeggio
+      [523, 659, 784, 1047, 784, 659].forEach((frequency, i) => {
+        tone('square', frequency, frequency, 0.07, 0.1, i * 0.12);
+      });
+      break;
+  }
+}
+
 /** Play the sounds for one frame's events. */
 export function playSoundEvents(events: readonly SoundEvent[]): void {
   for (const event of events) {
@@ -209,6 +232,9 @@ export function playSoundEvents(events: readonly SoundEvent[]): void {
         break;
       case 'countdown':
         playCountdown(event.secondsLeft);
+        break;
+      case 'celebration':
+        playCelebration(event.name);
         break;
     }
   }

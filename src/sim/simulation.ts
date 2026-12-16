@@ -9,6 +9,10 @@
 import {
   BOARD_SIZES,
   type BoardSize,
+  CELEBRATION_BY_DIRECTION,
+  CELEBRATIONS,
+  type CelebrationName,
+  DEFAULT_CELEBRATION,
   DEFAULT_OPTIONS,
   DIRECTION,
   DIRECTION_VECTORS,
@@ -28,7 +32,7 @@ import {
   tileX,
   tileY,
 } from '../config';
-import type { Bomb, Player, ReadIntent, Round, Seat, WireSnapshot } from '../types';
+import type { Bomb, Celebration, Player, ReadIntent, Round, Seat, WireSnapshot } from '../types';
 import { openTiles, packBombs, packTileSet } from '../wire';
 import { blastTiles, bombAt, isWalkable, placeBomb, suddenDeathOrder, tileUnder } from './board';
 import { chooseBotMove } from './bot';
@@ -69,6 +73,8 @@ export function createRound(
     over: false,
     winner: -1,
     message: '',
+    celebration: null,
+    lastFallen: null,
     suddenDeathTiles,
     suddenDeathInterval: RULES.suddenDeathSeconds / suddenDeathTiles.length,
     suddenDeathStep: 0,
@@ -220,7 +226,10 @@ export function simulateStep(round: Round, dt: number, readIntent: ReadIntent): 
     round.countdown -= dt;
     return false;
   }
-  if (round.over) return false;
+  if (round.over) {
+    if (round.celebration) advanceCelebration(round, round.celebration, dt, readIntent);
+    return false;
+  }
   round.time += dt;
 
   for (const player of round.players) {
@@ -286,7 +295,10 @@ function advanceSuddenDeath(round: Round): void {
 function killPlayersInWallsOrFlames(round: Round): void {
   for (const player of round.players) {
     const index = tileUnder(round, player);
-    if (round.grid[index] === TILE.WALL || round.flames.has(index)) player.alive = false;
+    if (player.alive && (round.grid[index] === TILE.WALL || round.flames.has(index))) {
+      player.alive = false;
+      round.lastFallen = { x: tileX(round.board, index), y: tileY(round.board, index) };
+    }
   }
 }
 
@@ -302,10 +314,69 @@ function checkRoundOver(round: Round): boolean {
   if (alive.length === 1 && survivor) {
     round.winner = survivor.index;
     round.message = `${survivor.name} wins the round!`;
+    startCelebration(round, survivor);
   } else {
     round.message = humansLost ? 'The bots got you!' : 'Draw!';
   }
   return true;
+}
+
+/* ---------- celebration ---------- */
+
+/** The board goes quiet for the winner: no Flame or Bomb is left, and they turn to where the last opponent fell. */
+function startCelebration(round: Round, winner: Player): void {
+  round.bombs = [];
+  round.flames.clear();
+  round.celebration = { name: null, seconds: 0, lastDirection: null };
+  if (round.lastFallen) {
+    const dx = round.lastFallen.x - Math.round(winner.x);
+    const dy = round.lastFallen.y - Math.round(winner.y);
+    if (dx !== 0 || dy !== 0) {
+      if (Math.abs(dx) >= Math.abs(dy)) winner.facing = dx > 0 ? DIRECTION.RIGHT : DIRECTION.LEFT;
+      else winner.facing = dy > 0 ? DIRECTION.DOWN : DIRECTION.UP;
+    }
+  }
+}
+
+function advanceCelebration(
+  round: Round,
+  celebration: Celebration,
+  dt: number,
+  readIntent: ReadIntent,
+): void {
+  celebration.seconds += dt;
+  if (celebration.name) return;
+
+  const winner = round.players[round.winner];
+  let pick: CelebrationName | null = null;
+  if (winner?.kind === 'bot') {
+    if (celebration.seconds >= RULES.botCelebrationPickSeconds) {
+      pick = CELEBRATIONS[Math.floor(round.rng() * CELEBRATIONS.length)] ?? DEFAULT_CELEBRATION;
+    }
+  } else if (winner) {
+    // A disconnected winner (null) can't pick: the default plays when time is up.
+    const direction = readIntent(winner)?.direction ?? null;
+    const pressed =
+      direction !== null && direction !== DIRECTION.NONE && direction !== celebration.lastDirection;
+    // The first tick only notes the key held when the round ended, so it can't pick by itself.
+    if (pressed && celebration.seconds > dt) pick = CELEBRATION_BY_DIRECTION[direction];
+    celebration.lastDirection = direction;
+  }
+  if (!pick && celebration.seconds >= RULES.celebrationPickSeconds) pick = DEFAULT_CELEBRATION;
+  if (pick) {
+    celebration.name = pick;
+    celebration.seconds = 0;
+  }
+}
+
+/**
+ * Whether the next round may start: the round is over and, if it had a winner,
+ * their Celebration has played for RULES.celebrationSeconds.
+ */
+export function nextRoundReady(round: Round): boolean {
+  if (!round.over) return false;
+  const { celebration } = round;
+  return !celebration || (!!celebration.name && celebration.seconds >= RULES.celebrationSeconds);
 }
 
 /* ---------- snapshot (network format) ---------- */
@@ -322,6 +393,9 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  *   b  bombs, packed with packBombs           f  tiles on fire, packed with packTileSet
  *   c  countdown, whole seconds      m  message      o  over 0|1
  *   w  wins per seat                 sd sudden death warning 0|1
+ *   ce only once there is a winner: [winner seat, celebration, seconds], celebration
+ *      0 while the winner picks (seconds since the win), else CELEBRATIONS index + 1
+ *      (seconds since it started)
  *   op the game options (see encodeOptions): board size, bots, power-ups
  */
 export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnapshot {
@@ -345,5 +419,12 @@ export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnaps
     w: [...wins],
     sd: round.time > RULES.suddenDeathWarning ? 1 : 0,
     op: encodeOptions(round.options),
+    ...(round.celebration && {
+      ce: [
+        round.winner,
+        round.celebration.name ? CELEBRATIONS.indexOf(round.celebration.name) + 1 : 0,
+        round2(round.celebration.seconds),
+      ],
+    }),
   };
 }
