@@ -4,15 +4,16 @@
  */
 
 import {
-  COLS,
+  BOARD_SIZES,
+  type BoardSize,
   DIRECTION,
   DIRECTION_VECTORS,
+  decodeOptions,
   isDirection,
   isFixedWall,
   isPowerUp,
   PLAYER_COLORS,
   type PowerUpTile,
-  ROWS,
   sanitizeName,
   TILE,
   TILE_SIZE,
@@ -21,6 +22,7 @@ import {
   tileY,
 } from '../config';
 import type { SnapshotView, WireSnapshot } from '../types';
+import { openTiles, unpackBombs, unpackTileSet } from '../wire';
 
 const HALF_TILE = TILE_SIZE / 2;
 
@@ -71,8 +73,20 @@ export const resetDisplayPositions = (): void => {
  */
 export function decodeSnapshot(wire: WireSnapshot | null): SnapshotView | null {
   if (!wire) return null;
+  const options = decodeOptions(wire.op);
+  const board = BOARD_SIZES[options.board];
+  const open = openTiles(board);
+  const sent = String(wire.g);
+  if (sent.length !== open.length) throw new TypeError('grid does not match the board size');
+  const tiles: string[] = Array.from({ length: board.cols * board.rows }, () => TILE.WALL);
+  open.forEach((index, i) => {
+    tiles[index] = sent.charAt(i);
+  });
+  const grid = tiles.join('');
   return {
-    grid: String(wire.g),
+    board,
+    options,
+    grid,
     players: wire.p.map(([x, y, alive, facing, name, peerId]) => ({
       x: Number(x),
       y: Number(y),
@@ -81,8 +95,8 @@ export function decodeSnapshot(wire: WireSnapshot | null): SnapshotView | null {
       name: sanitizeName(name),
       peerId: String(peerId),
     })),
-    bombs: wire.b.map(([x, y, fuse]) => ({ x: Number(x), y: Number(y), fuse: Number(fuse) })),
-    flames: wire.f.map(Number),
+    bombs: unpackBombs(board, String(wire.b)),
+    flames: unpackTileSet(board, String(wire.f)),
     countdown: Number(wire.c) || 0,
     message: String(wire.m ?? ''),
     over: !!wire.o,
@@ -108,6 +122,7 @@ export function drawFrame(
   seconds: number,
   { smoothing = 1, highlightPeerId = null }: DrawOptions = {},
 ): void {
+  if (view) fitCanvas(view.board);
   drawBoard(view ? view.grid : null);
   if (!view) return;
   for (const bomb of view.bombs) drawBomb(bomb, seconds);
@@ -134,14 +149,26 @@ function smoothPosition(seat: number, player: { x: number; y: number }, smoothin
 
 /* ---------- board ---------- */
 
+/** The board drawn last; an empty frame (no snapshot yet) keeps its size. */
+let board: BoardSize = BOARD_SIZES.normal;
+
+/** Size the canvas to the board (CSS shrinks it to fit small screens). */
+function fitCanvas(next: BoardSize): void {
+  board = next;
+  const width = board.cols * TILE_SIZE;
+  const height = board.rows * TILE_SIZE;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+}
+
 function drawBoard(grid: string | null): void {
   ctx.fillStyle = COLORS.grass;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x < COLS; x++) {
+  for (let y = 0; y < board.rows; y++) {
+    for (let x = 0; x < board.cols; x++) {
       const left = x * TILE_SIZE;
       const top = y * TILE_SIZE;
-      const tile = grid ? grid[tileIndex(x, y)] : isFixedWall(x, y) ? TILE.WALL : TILE.FLOOR;
+      const tile = grid ? grid[tileIndex(board, x, y)] : isFixedWall(board, x, y) ? TILE.WALL : TILE.FLOOR;
       if ((x + y) % 2) fillRect(left, top, TILE_SIZE, TILE_SIZE, COLORS.grassAlt);
       if (tile === TILE.WALL) drawWall(left, top);
       else if (tile === TILE.CRATE) drawCrate(left, top);
@@ -181,8 +208,8 @@ function drawBomb({ x, y, fuse }: { x: number; y: number; fuse: number }, second
 }
 
 function drawFlame(index: number, seconds: number): void {
-  const centreX = tileX(index) * TILE_SIZE + HALF_TILE;
-  const centreY = tileY(index) * TILE_SIZE + HALF_TILE;
+  const centreX = tileX(board, index) * TILE_SIZE + HALF_TILE;
+  const centreY = tileY(board, index) * TILE_SIZE + HALF_TILE;
   roundedRect(centreX - 19, centreY - 19, 38, 38, 12, COLORS.flameOuter);
   circle(centreX, centreY, 12 + Math.sin(seconds * 40 + index) * 3, COLORS.flameInner);
 }

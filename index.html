@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fuse Frenzy</title>
 <link rel="icon" type="image/svg+xml" href="/src/icon.svg">
-<meta name="description" content="Fuse Frenzy is a grid-based bomb arena game in the style of Bomberman for up to four players. Drop bombs, break crates, grab power-ups and be the last robot standing. Play against bots, two on one keyboard, or online with a room code.">
+<meta name="description" content="Fuse Frenzy is a grid-based bomb arena game in the style of Bomberman for up to four players on one device, or eight online. Drop bombs, break crates, grab power-ups and be the last robot standing. Play against bots, two on one keyboard, or online with a room code.">
 </head>
 <body>
 <h1>FUSE FRENZY</h1>
@@ -13,14 +13,25 @@
 <div id="menu">
   <p>Blow up crates, grab power-ups, be the last one standing.</p>
   <div><button type="button" id="solo">1 player vs bots</button><button type="button" id="duo">2 players, one keyboard</button></div>
-  <p><b>Online</b> (up to 4)<br><input id="name" maxlength="10" placeholder="Your name"></p>
+  <p><b>Online</b> (up to 8)<br><input id="name" maxlength="10" placeholder="Your name"></p>
   <div><button type="button" id="host" disabled>Create room</button> <input id="code" maxlength="4" placeholder="Room code"><button type="button" id="join" disabled>Join</button></div>
   <p id="net">Checking online play…</p>
+  <details id="advanced">
+    <summary>Advanced options</summary>
+    <div class="options">
+      <label>Board <select id="opt-board"><option value="normal">Normal (15×13)</option><option value="large">Large (19×15)</option></select></label>
+      <label>Bots <select id="opt-bots"><option value="fill">Fill to 4 seats</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></label>
+      <fieldset><legend>Power-ups</legend><label><input type="checkbox" id="opt-bomb" checked> 💣 Bomb</label><label><input type="checkbox" id="opt-range" checked> 🔥 Range</label><label><input type="checkbox" id="opt-speed" checked> ⚡ Speed</label></fieldset>
+      <label>Drop rate <select id="opt-rate"><option value="off">Off</option><option value="few">Few</option><option value="normal">Normal</option><option value="many">Many</option></select></label>
+      <p class="hint">Solo and two-player games seat at most 4, with at least one opponent. A room keeps these options until it closes.</p>
+    </div>
+  </details>
   <p class="hint">Player 1: WASD + Space (arrows also work when alone)<br>Player 2: arrows + Enter</p>
 </div>
 <div id="game" hidden>
   <div id="score"></div>
   <p id="status"></p>
+  <p id="options" class="hint"></p>
   <canvas id="c" width="600" height="520"></canvas>
   <div><button type="button" id="start">Start round</button><button type="button" id="back">Menu</button></div>
   <div id="pad"><div id="dirs">

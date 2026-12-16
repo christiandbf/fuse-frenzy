@@ -5,7 +5,7 @@
  * format needs nothing extra. Pure: no DOM, no audio, so it is unit-tested.
  */
 
-import { isPowerUp, type PowerUpTile, TILE, tileIndex, tileX, tileY } from '../config';
+import { type BoardSize, isPowerUp, type PowerUpTile, TILE, tileIndex, tileX, tileY } from '../config';
 import type { SnapshotView } from '../types';
 
 export type SoundEvent =
@@ -24,7 +24,8 @@ export type SoundEventKind = SoundEvent['kind'];
 
 type ViewPlayer = SnapshotView['players'][number];
 
-const tileOf = (player: ViewPlayer): number => tileIndex(Math.round(player.x), Math.round(player.y));
+const tileOf = (board: BoardSize, player: ViewPlayer): number =>
+  tileIndex(board, Math.round(player.x), Math.round(player.y));
 
 /** A fresh round: its countdown started again, or the last one was over and this one isn't. */
 const isNewRound = (prev: SnapshotView, next: SnapshotView): boolean =>
@@ -44,7 +45,7 @@ function actorOn(
   tile: number,
   isOwn: (seat: number | null) => boolean,
 ): number | null {
-  const [x, y] = [tileX(tile), tileY(tile)];
+  const [x, y] = [tileX(next.board, tile), tileY(next.board, tile)];
   const distance = (player: ViewPlayer | undefined) =>
     player?.alive ? Math.abs(player.x - x) + Math.abs(player.y - y) : Number.POSITIVE_INFINITY;
   let nearest: number | null = null;
@@ -77,6 +78,7 @@ export function soundEvents(
 
   // Nothing else compares across rounds: the board, bombs and players all start over.
   if (!prev || isNewRound(prev, next) || prev.players.length !== next.players.length) return events;
+  if (prev.grid.length !== next.grid.length) return events;
 
   const isOwn = (seat: number | null) => seat !== null && ownSeats.includes(seat);
 
@@ -85,13 +87,15 @@ export function soundEvents(
     const before = prev.players[seat];
     const after = next.players[seat];
     if (!before?.alive || !after?.alive) continue;
-    const [from, to] = [tileOf(before), tileOf(after)];
-    const tilesMoved = Math.abs(tileX(to) - tileX(from)) + Math.abs(tileY(to) - tileY(from));
+    const [from, to] = [tileOf(next.board, before), tileOf(next.board, after)];
+    const { board } = next;
+    const tilesMoved =
+      Math.abs(tileX(board, to) - tileX(board, from)) + Math.abs(tileY(board, to) - tileY(board, from));
     if (tilesMoved === 1) events.push({ kind: 'step' });
   }
 
   // Bombs dropped: one that wasn't there last frame.
-  const bombTile = (bomb: { x: number; y: number }) => tileIndex(bomb.x, bomb.y);
+  const bombTile = (bomb: { x: number; y: number }) => tileIndex(next.board, bomb.x, bomb.y);
   const bombsBefore = new Set(prev.bombs.map(bombTile));
   const bombsAfter = new Set(next.bombs.map(bombTile));
   for (const tile of bombsAfter) {

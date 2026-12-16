@@ -69,7 +69,7 @@ test('a guest joins a hosted room, moves and drops a bomb', async ({ context }) 
   await joinAs(guest, 'Luis', code);
 
   await host.bringToFront();
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   await host.click('#start');
   // Wait out the countdown.
   await expect
@@ -118,7 +118,7 @@ test('a guest who drops mid-round leaves their robot standing idle', async ({ co
   const guest = await openPage(context, errors);
   const code = await hostRoom(host);
   await joinAs(guest, 'Luis', code);
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   await startRoundAndWaitOutCountdown(host);
 
   // Sample, every tick on the host, whether it still counts the guest and whether their robot lives.
@@ -128,7 +128,7 @@ test('a guest who drops mid-round leaves their robot standing idle', async ({ co
     Object.assign(window, { dropSamples: samples });
     setInterval(() => {
       samples.push({
-        connected: document.getElementById('status')?.textContent?.includes('2/4 players') ?? false,
+        connected: document.getElementById('status')?.textContent?.includes('2/8 players') ?? false,
         alive: window.fuseFrenzy?.round?.players[1]?.alive ?? false,
       });
     }, 1000 / 60);
@@ -136,7 +136,7 @@ test('a guest who drops mid-round leaves their robot standing idle', async ({ co
 
   await freeze(context, guest);
   // The host notices once the heartbeat times out.
-  await expect(host.locator('#status')).toContainText('1/4 players', { timeout: 8000 });
+  await expect(host.locator('#status')).toContainText('1/8 players', { timeout: 8000 });
   await host.waitForTimeout(200); // ~12 ticks after the drop
   const samples = await host.evaluate(
     () => (window as unknown as { dropSamples: { connected: boolean; alive: boolean }[] }).dropSamples,
@@ -155,18 +155,18 @@ test('a guest who lost their connection is told so and can rejoin', async ({ con
   const guest = await openPage(context, errors);
   const code = await hostRoom(host);
   await joinAs(guest, 'Luis', code);
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   await startRoundAndWaitOutCountdown(host);
 
   const resume = await freeze(context, guest);
-  await expect(host.locator('#status')).toContainText('1/4 players', { timeout: 8000 });
+  await expect(host.locator('#status')).toContainText('1/8 players', { timeout: 8000 });
   await resume();
   await expect(guest.locator('#status')).toContainText(`Lost the connection to the host. Join ${code} again`);
 
   await guest.click('#back');
   await joinAs(guest, 'Luis', code);
   await expect(guest.locator('#status')).toContainText('Watching: you join next round');
-  await expect(host.locator('#status')).toContainText('2/4 players');
+  await expect(host.locator('#status')).toContainText('2/8 players');
   expect(errors).toEqual([]);
 });
 
@@ -179,13 +179,14 @@ test('a guest waits for a seat in a full room, and everyone learns when the host
   const code = await hostRoom(host);
 
   const guests: Page[] = [];
-  for (const name of ['Luis', 'Mia', 'Noa']) {
+  test.setTimeout(90_000);
+  for (const name of ['Luis', 'Mia', 'Noa', 'Pia', 'Rui', 'Sol', 'Teo']) {
     const guest = await openPage(context, errors);
     await joinAs(guest, name, code);
     await expect(guest.locator('#status')).toContainText('Waiting for the host to start');
     guests.push(guest);
   }
-  await expect(host.locator('#status')).toContainText('4/4 players');
+  await expect(host.locator('#status')).toContainText('8/8 players');
 
   const late = await openPage(context, errors);
   await joinAs(late, 'Ola', code);
@@ -194,7 +195,7 @@ test('a guest waits for a seat in a full room, and everyone learns when the host
   // A seat frees up: the waiting guest gets it without doing anything.
   await guests.shift()?.close();
   await expect(late.locator('#status')).toContainText('Waiting for the host to start');
-  await expect(host.locator('#status')).toContainText('4/4 players');
+  await expect(host.locator('#status')).toContainText('8/8 players');
   guests.push(late);
 
   await host.close();
@@ -237,7 +238,7 @@ test('a guest whose network blocks direct connections retries once, then says wh
   expect(diagnostics?.host?.local).toBeGreaterThan(0);
 
   await host.bringToFront();
-  await expect(host.locator('#status')).toContainText('1/4 players');
+  await expect(host.locator('#status')).toContainText('1/8 players');
   expect(errors).toEqual([]);
 });
 
@@ -265,6 +266,84 @@ test('solo mode starts a round against three bots', async ({ page }) => {
   expect(await sounds()).toContain('countdown');
   // Bots break crates within seconds, and each bomb is heard going down and going off.
   await expect.poll(sounds, { timeout: 15_000 }).toEqual(expect.arrayContaining(['bomb', 'explosion']));
+  expect(errors).toEqual([]);
+});
+
+test('a room uses the options chosen when it was created, and guests see them', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  await host.click('#advanced summary');
+  await host.selectOption('#opt-board', 'large');
+  await host.selectOption('#opt-bots', '5');
+  await host.uncheck('#opt-speed');
+  await host.selectOption('#opt-rate', 'many');
+  const code = await hostRoom(host);
+  await expect(host.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+
+  const guest = await openPage(context, errors);
+  await joinAs(guest, 'Luis', code);
+  // A waiting Guest already sees the Room's options.
+  await expect(guest.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+  await expect(host.locator('#status')).toContainText('2/8 players');
+  await host.bringToFront();
+  await host.click('#start');
+
+  const round = await host.evaluate(() => {
+    const r = window.fuseFrenzy?.round;
+    return r && { seats: r.players.map(p => p.kind), board: r.board };
+  });
+  expect(round?.seats).toEqual(['local', 'net', 'bot', 'bot', 'bot', 'bot', 'bot']);
+  expect(round?.board).toEqual({ cols: 19, rows: 15 });
+
+  await guest.bringToFront();
+  await expect(guest.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+  await expect(guest.locator('#score span')).toHaveCount(7);
+  expect(await guest.evaluate(() => (document.getElementById('c') as HTMLCanvasElement).width)).toBe(19 * 40);
+  expect(errors).toEqual([]);
+});
+
+test('a room with no bots waits for a second player', async ({ context }) => {
+  await context.addInitScript(installLocalRelay);
+  const errors: string[] = [];
+  const host = await openPage(context, errors);
+  await host.click('#advanced summary');
+  await host.selectOption('#opt-bots', '0');
+  const code = await hostRoom(host);
+  await expect(host.locator('#status')).toContainText('Waiting for someone to join');
+  await expect(host.locator('#start')).toBeDisabled();
+
+  const guest = await openPage(context, errors);
+  await joinAs(guest, 'Luis', code);
+  await host.bringToFront();
+  await expect(host.locator('#start')).toBeEnabled();
+  await host.click('#start');
+  expect(await host.evaluate(() => window.fuseFrenzy?.round?.players.length)).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('solo options are remembered, and a solo game keeps at least one bot', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto('/');
+  await page.click('#advanced summary');
+  await page.selectOption('#opt-bots', '0');
+  for (const kind of ['bomb', 'range', 'speed']) await page.uncheck(`#opt-${kind}`);
+  await expect(page.locator('#opt-rate')).toBeDisabled();
+  await expect(page.locator('#opt-rate')).toHaveValue('off');
+  // Switching one back on brings back the rate chosen before.
+  await page.check('#opt-bomb');
+  await expect(page.locator('#opt-rate')).toHaveValue('normal');
+  await page.uncheck('#opt-bomb');
+
+  await page.reload();
+  await expect(page.locator('#opt-bots')).toHaveValue('0');
+  await expect(page.locator('#opt-speed')).not.toBeChecked();
+  await expect(page.locator('#opt-rate')).toBeDisabled();
+
+  await page.click('#solo');
+  await expect(page.locator('#score span')).toHaveCount(2);
+  await expect(page.locator('#options')).toHaveText('Normal board · 1 bot · power-ups: Off');
   expect(errors).toEqual([]);
 });
 

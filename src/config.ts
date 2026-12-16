@@ -5,9 +5,19 @@
 
 /* ---------- board ---------- */
 
-export const COLS = 15;
-export const ROWS = 13;
 export const TILE_SIZE = 40; // pixels per tile on the canvas
+
+/** The Board sizes a game can be played on (odd, so the wall pattern closes at the edges). */
+export const BOARD_SIZES = {
+  normal: { cols: 15, rows: 13 },
+  large: { cols: 19, rows: 15 },
+} as const;
+export type BoardSizeName = keyof typeof BOARD_SIZES;
+export interface BoardSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+export const BOARD_SIZE_NAMES = Object.keys(BOARD_SIZES) as BoardSizeName[];
 
 export const TILE = {
   WALL: '#', // indestructible
@@ -49,15 +59,48 @@ export const isDirection = (value: number): value is Direction =>
 
 /* ---------- players ---------- */
 
-export const MAX_PLAYERS = 4;
-export const SPAWN_POINTS: readonly (readonly [number, number])[] = [
-  [1, 1],
-  [COLS - 2, ROWS - 2],
-  [COLS - 2, 1],
-  [1, ROWS - 2],
-];
-export const PLAYER_COLORS = ['#4dd4ff', '#ff5d73', '#7ee36b', '#ffb02e'] as const;
-export const PLAYER_COLOR_NAMES = ['Blue', 'Red', 'Green', 'Gold'] as const;
+/** Most Seats in a Room. */
+export const MAX_PLAYERS = 8;
+/** Most Seats in a game on one device (solo or two on one keyboard). */
+export const MAX_LOCAL_PLAYERS = 4;
+/** Fewest Seats a Round can start with. */
+export const MIN_PLAYERS = 2;
+
+/** Where each Seat starts: the four corners, then the middle of each edge. */
+export const spawnPoints = ({ cols, rows }: BoardSize): readonly (readonly [number, number])[] => {
+  const midX = (cols - 1) / 2;
+  const midY = (rows - 1) / 2;
+  return [
+    [1, 1],
+    [cols - 2, rows - 2],
+    [cols - 2, 1],
+    [1, rows - 2],
+    [midX, 1],
+    [midX, rows - 2],
+    [1, midY],
+    [cols - 2, midY],
+  ];
+};
+export const PLAYER_COLORS = [
+  '#4dd4ff',
+  '#ff5d73',
+  '#7ee36b',
+  '#ffb02e',
+  '#b48cff',
+  '#ff7ad9',
+  '#f4f4f4',
+  '#c97a3d',
+] as const;
+export const PLAYER_COLOR_NAMES = [
+  'Blue',
+  'Red',
+  'Green',
+  'Gold',
+  'Purple',
+  'Pink',
+  'White',
+  'Bronze',
+] as const;
 export const MAX_NAME_LENGTH = 10;
 
 /* ---------- tuning ---------- */
@@ -68,10 +111,10 @@ export const RULES = {
   crateChance: 0.68, // chance that an open, non-spawn tile starts as a crate
   spawnClearDistance: 3, // tiles within this Manhattan distance of a spawn stay empty
 
-  // Cumulative thresholds for what a destroyed crate leaves behind.
-  bombUpDropBelow: 0.14,
-  rangeUpDropBelow: 0.28,
-  speedUpDropBelow: 0.38,
+  // Chance that a destroyed crate leaves a power-up, for each drop rate option,
+  // and how that chance splits between the power-up types switched on.
+  powerUpDropChance: { off: 0, few: 0.2, normal: 0.38, many: 0.6 },
+  powerUpShares: { bomb: 0.14, range: 0.14, speed: 0.1 },
 
   bombFuseSeconds: 2.3,
   flameSeconds: 0.5,
@@ -85,10 +128,121 @@ export const RULES = {
   speedStep: 0.6,
 
   suddenDeathStart: 90, // seconds into the round when walls start closing in
-  suddenDeathTileInterval: 0.35, // seconds between each new wall tile
+  suddenDeathSeconds: 51, // how long the walls take to fill the board, whatever its size
   suddenDeathWarning: 85, // seconds when the HUD starts warning
-  botSuddenDeathLookahead: { fromTime: 88, tiles: 10 },
+  botSuddenDeathLookahead: { fromTime: 88, seconds: 3.5 }, // bots avoid tiles walled within this time
 } as const;
+
+/* ---------- game options ---------- */
+
+export type PowerUpKind = keyof typeof RULES.powerUpShares;
+export type DropRate = keyof typeof RULES.powerUpDropChance;
+export const POWER_UP_KINDS = Object.keys(RULES.powerUpShares) as PowerUpKind[];
+export const DROP_RATES = Object.keys(RULES.powerUpDropChance) as DropRate[];
+
+/**
+ * How many Bots to seat: 'fill' tops the Round up to MAX_LOCAL_PLAYERS Seats;
+ * a number is that many, as long as Seats are left after the humans.
+ */
+export type BotCount = 'fill' | number;
+
+/** Chosen before play (online: when the Room is created) and fixed from then on. */
+export interface GameOptions {
+  board: BoardSizeName;
+  bots: BotCount;
+  powerUps: Readonly<Record<PowerUpKind, boolean>>;
+  dropRate: DropRate;
+}
+
+export const DEFAULT_OPTIONS: GameOptions = {
+  board: 'normal',
+  bots: 'fill',
+  powerUps: { bomb: true, range: true, speed: true },
+  dropRate: 'normal',
+};
+
+/** Bots to seat beside `humans` humans, at most `maxSeats` Seats in all. Humans always get theirs. */
+export function botsToSeat(bots: BotCount, humans: number, maxSeats: number): number {
+  const wanted = bots === 'fill' ? MAX_LOCAL_PLAYERS - humans : bots;
+  return Math.max(0, Math.min(wanted, maxSeats - humans));
+}
+
+const isBotCount = (value: unknown): value is BotCount =>
+  value === 'fill' || (Number.isInteger(value) && (value as number) >= 0 && (value as number) < MAX_PLAYERS);
+
+/** Options read back from storage, checked field by field; anything invalid falls back to the default. */
+export function sanitizeOptions(value: unknown): GameOptions {
+  const raw = (value && typeof value === 'object' ? value : {}) as Partial<
+    Record<keyof GameOptions, unknown>
+  >;
+  const powerUps = (raw.powerUps && typeof raw.powerUps === 'object' ? raw.powerUps : {}) as Record<
+    string,
+    unknown
+  >;
+  return {
+    board: BOARD_SIZE_NAMES.includes(raw.board as BoardSizeName)
+      ? (raw.board as BoardSizeName)
+      : DEFAULT_OPTIONS.board,
+    bots: isBotCount(raw.bots) ? raw.bots : DEFAULT_OPTIONS.bots,
+    powerUps: Object.fromEntries(
+      POWER_UP_KINDS.map(kind => [kind, typeof powerUps[kind] === 'boolean' ? powerUps[kind] : true]),
+    ) as Record<PowerUpKind, boolean>,
+    dropRate: DROP_RATES.includes(raw.dropRate as DropRate)
+      ? (raw.dropRate as DropRate)
+      : DEFAULT_OPTIONS.dropRate,
+  };
+}
+
+/**
+ * Game options as four numbers, for the snapshot: board size index, bot count
+ * (-1 for 'fill'), power-ups switched on as bits (bomb 1, range 2, speed 4), drop rate index.
+ */
+export function encodeOptions(options: GameOptions): [number, number, number, number] {
+  return [
+    BOARD_SIZE_NAMES.indexOf(options.board),
+    options.bots === 'fill' ? -1 : options.bots,
+    POWER_UP_KINDS.reduce((bits, kind, bit) => bits | (options.powerUps[kind] ? 1 << bit : 0), 0),
+    DROP_RATES.indexOf(options.dropRate),
+  ];
+}
+
+/** The reverse of encodeOptions, for data from the network: throws on anything out of range. */
+export function decodeOptions(wire: unknown): GameOptions {
+  if (!Array.isArray(wire) || wire.length !== 4) throw new TypeError('bad options');
+  const [boardIndex, bots, bits, rateIndex] = wire.map(Number) as [number, number, number, number];
+  const board = BOARD_SIZE_NAMES[boardIndex];
+  const dropRate = DROP_RATES[rateIndex];
+  const botCount = bots === -1 ? 'fill' : bots;
+  if (!board || !dropRate || !isBotCount(botCount) || !Number.isInteger(bits))
+    throw new TypeError('bad options');
+  return {
+    board,
+    bots: botCount,
+    powerUps: Object.fromEntries(POWER_UP_KINDS.map((kind, bit) => [kind, !!(bits & (1 << bit))])) as Record<
+      PowerUpKind,
+      boolean
+    >,
+    dropRate,
+  };
+}
+
+/**
+ * One line for the HUD, such as "Large board · 3 bots · power-ups: Few (no Speed)".
+ * Pass seatedBots during a round, to show how many Bots actually play rather than the setting.
+ */
+export function describeOptions(options: GameOptions, seatedBots?: number): string {
+  if (seatedBots !== undefined) options = { ...options, bots: seatedBots };
+  const bots =
+    options.bots === 'fill'
+      ? `bots fill to ${MAX_LOCAL_PLAYERS}`
+      : `${options.bots} bot${options.bots === 1 ? '' : 's'}`;
+  const off = POWER_UP_KINDS.filter(kind => !options.powerUps[kind]);
+  const rate = off.length === POWER_UP_KINDS.length ? 'off' : options.dropRate;
+  const exceptions = rate === 'off' || off.length === 0 ? '' : ` (no ${off.map(capitalize).join(', ')})`;
+  return `${capitalize(options.board)} board · ${bots} · power-ups: ${capitalize(rate)}${exceptions}`;
+}
+
+const capitalize = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
 /* ---------- modes ---------- */
 
@@ -114,7 +268,7 @@ declare const __TURN_SERVERS__: IceServer[];
 
 export const ONLINE = {
   /** Bump when the wire format changes: rooms of different versions never see each other. */
-  protocolVersion: 1,
+  protocolVersion: 2,
   codeLength: 4,
   codeAlphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', // no look-alikes such as 0/O, 1/I
 
@@ -169,15 +323,15 @@ export const ONLINE = {
 
 /* ---------- shared helpers ---------- */
 
-export const tileIndex = (x: number, y: number): number => y * COLS + x;
-export const tileX = (index: number): number => index % COLS;
-export const tileY = (index: number): number => Math.floor(index / COLS);
+export const tileIndex = (board: BoardSize, x: number, y: number): number => y * board.cols + x;
+export const tileX = (board: BoardSize, index: number): number => index % board.cols;
+export const tileY = (board: BoardSize, index: number): number => Math.floor(index / board.cols);
 
 export const isPowerUp = (tile: string | undefined): tile is PowerUpTile =>
   tile === TILE.BOMB_UP || tile === TILE.RANGE_UP || tile === TILE.SPEED_UP;
 
 /** The outer border and every even/even tile are permanent walls. */
-export const isFixedWall = (x: number, y: number): boolean =>
-  x === 0 || y === 0 || x === COLS - 1 || y === ROWS - 1 || (x % 2 === 0 && y % 2 === 0);
+export const isFixedWall = ({ cols, rows }: BoardSize, x: number, y: number): boolean =>
+  x === 0 || y === 0 || x === cols - 1 || y === rows - 1 || (x % 2 === 0 && y % 2 === 0);
 
 export const sanitizeName = (name: unknown): string => String(name || 'Player').slice(0, MAX_NAME_LENGTH);

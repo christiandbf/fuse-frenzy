@@ -3,51 +3,54 @@
  * Used by both the simulation and the bot AI. No DOM.
  */
 
-import { COLS, DIRECTION_VECTORS, MOVING_DIRECTIONS, ROWS, RULES, TILE, tileIndex } from '../config';
+import { type BoardSize, DIRECTION_VECTORS, MOVING_DIRECTIONS, RULES, TILE, tileIndex } from '../config';
 import type { Bomb, Player, Round } from '../types';
 
 /**
  * Sudden-death order: the board's rings, outermost first, each walked
- * clockwise from its top-left corner. Walls fill these tiles one by one.
+ * clockwise from its top-left corner, every inner tile exactly once.
  */
-export const SUDDEN_DEATH_TILES: readonly number[] = (() => {
+export function suddenDeathOrder(board: BoardSize): number[] {
   const tiles: number[] = [];
-  for (let ring = 1; ring < 7; ring++) {
+  const at = (x: number, y: number) => tiles.push(tileIndex(board, x, y));
+  for (let ring = 1; ; ring++) {
     const left = ring;
     const top = ring;
-    const right = COLS - 1 - ring;
-    const bottom = ROWS - 1 - ring;
-    for (let x = left; x <= right; x++) tiles.push(tileIndex(x, top));
-    for (let y = top + 1; y <= bottom; y++) tiles.push(tileIndex(right, y));
-    for (let x = right - 1; x >= left; x--) tiles.push(tileIndex(x, bottom));
-    for (let y = bottom - 1; y > top; y--) tiles.push(tileIndex(left, y));
+    const right = board.cols - 1 - ring;
+    const bottom = board.rows - 1 - ring;
+    if (left > right || top > bottom) break;
+    for (let x = left; x <= right; x++) at(x, top);
+    for (let y = top + 1; y <= bottom; y++) at(right, y);
+    if (top < bottom) for (let x = right - 1; x >= left; x--) at(x, bottom);
+    if (left < right) for (let y = bottom - 1; y > top; y--) at(left, y);
   }
   return tiles;
-})();
+}
 
 export const bombAt = (round: Round, x: number, y: number): Bomb | undefined =>
   round.bombs.find(bomb => bomb.x === x && bomb.y === y);
 
 export function isWalkable(round: Round, x: number, y: number): boolean {
-  const tile = round.grid[tileIndex(x, y)];
+  const tile = round.grid[tileIndex(round.board, x, y)];
   return tile !== TILE.WALL && tile !== TILE.CRATE && !bombAt(round, x, y);
 }
 
 /** Index of the tile a player mostly stands on. */
-export const tileUnder = (player: Player): number => tileIndex(Math.round(player.x), Math.round(player.y));
+export const tileUnder = (round: Round, player: Player): number =>
+  tileIndex(round.board, Math.round(player.x), Math.round(player.y));
 
 /**
  * Tiles an explosion at (x, y) would hit. Each arm stops at a wall, and
  * includes but stops at the first crate, power-up or bomb.
  */
 export function blastTiles(round: Round, x: number, y: number, range: number): number[] {
-  const tiles = [tileIndex(x, y)];
+  const tiles = [tileIndex(round.board, x, y)];
   for (const direction of MOVING_DIRECTIONS) {
     const [dx, dy] = DIRECTION_VECTORS[direction];
     for (let distance = 1; distance <= range; distance++) {
       const bx = x + dx * distance;
       const by = y + dy * distance;
-      const index = tileIndex(bx, by);
+      const index = tileIndex(round.board, bx, by);
       const tile = round.grid[index];
       if (tile === TILE.WALL) break;
       tiles.push(index);
