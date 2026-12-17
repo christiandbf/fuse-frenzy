@@ -119,9 +119,42 @@ describe('snapshot', () => {
     for (const index of open.filter((_, i) => i % 3 === 1)) round.flames.set(index, 0.3);
     round.message = `${WIDE_NAME} wins the round!`;
     round.winner = 0;
+    const bytes = () => {
+      const message = JSON.stringify({
+        q: 1_000_000,
+        s: encodeSnapshot(round, Array(MAX_PLAYERS).fill(999)),
+      });
+      return new TextEncoder().encode(message).length; // the data channel sends UTF-8
+    };
+    // Holding still on the final Elimination: everyone else was caught by the last blast, all marked.
+    round.over = true;
+    round.time = 123.45;
+    for (const player of round.players.slice(1))
+      Object.assign(player, { alive: false, eliminatedAt: 123.45 });
+    round.overSeconds = 0.99;
+    expect(encodeSnapshot(round, []).e).toHaveLength((MAX_PLAYERS - 1) * 2); // two characters a mark
+    expect(bytes()).toBeLessThan(1024);
+    // Then the Celebration, once the marks are gone.
     round.celebration = { name: 'robotDance', seconds: 1234.56, lastDirection: null };
-    const message = JSON.stringify({ q: 1_000_000, s: encodeSnapshot(round, Array(MAX_PLAYERS).fill(999)) });
-    expect(new TextEncoder().encode(message).length).toBeLessThan(1024); // the data channel sends UTF-8
+    expect(bytes()).toBeLessThan(1024);
+  });
+
+  test('carries the Elimination marks, and ignores marks that make no sense', () => {
+    const round = createRound(guests(3), { endWhenNoHumans: false, rng: () => 0.5 });
+    round.time = 10;
+    Object.assign(round.players[1] as (typeof round.players)[number], { alive: false, eliminatedAt: 9.8 });
+    Object.assign(round.players[2] as (typeof round.players)[number], { alive: false, eliminatedAt: 2 });
+    const wire = encodeSnapshot(round, [0, 0, 0]);
+    expect(decodeSnapshot(wire)?.eliminations).toEqual([{ seat: 1, seconds: 0.2 }]);
+    const marks = (e: unknown) => decodeSnapshot({ ...wire, e: e as string })?.eliminations;
+    expect(marks(undefined)).toEqual([]);
+    expect(marks('AK')).toEqual([]); // seat 0 is alive
+    expect(marks('HK')).toEqual([]); // no such seat
+    expect(marks('CKBe')).toEqual([
+      { seat: 2, seconds: 0.1 },
+      { seat: 1, seconds: 0.3 },
+    ]);
+    for (const bad of ['B', 'B!']) expect(() => marks(bad), bad).toThrow();
   });
 
   test('carries the celebration only once there is a winner', () => {

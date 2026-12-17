@@ -132,6 +132,8 @@ export const RULES = {
   suddenDeathWarning: 85, // seconds when the HUD starts warning
   botSuddenDeathLookahead: { fromTime: 88, seconds: 3.5 }, // bots avoid tiles walled within this time
 
+  eliminationMarkSeconds: 0.5, // an eliminated robot stays marked where it was caught this long
+  eliminationPauseSeconds: 1, // a won round holds still on the final Elimination this long before the Celebration
   celebrationPickSeconds: 2, // the winner's time to pick a Celebration before the default plays
   botCelebrationPickSeconds: 0.7, // a winning Bot "thinks" this long before picking
   celebrationSeconds: 3, // Next round waits this long after a Celebration starts

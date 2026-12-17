@@ -123,10 +123,11 @@ function noiseBurst(
   to: number,
   peak: number,
   duration: number,
+  delay = 0,
 ): void {
   const ctx = playableContext();
   if (!ctx || !noise) return;
-  const start = ctx.currentTime;
+  const start = ctx.currentTime + delay;
   const source = ctx.createBufferSource();
   source.buffer = noise;
   source.loop = true;
@@ -186,6 +187,22 @@ function playCollect(powerUp: PowerUpTile, own: boolean): void {
   tone('triangle', top, top, volume * 1.6, 0.22, 0.12);
 }
 
+/** How long after the Bomb's blast an Elimination is heard, so the two read as separate events. */
+const ELIMINATION_DELAY_SECONDS = 0.15;
+
+/**
+ * A robot shorting out: a bright, falling "bzzt-bzzt" with a high crackle. It sits
+ * mostly above the explosion's low rumble and starts just after it, or the blast
+ * that caused it would bury it.
+ */
+function playElimination(own: boolean): void {
+  const volume = own ? 0.35 : 0.2;
+  const delay = ELIMINATION_DELAY_SECONDS;
+  tone('square', 1400, 500, volume, 0.12, delay);
+  tone('square', 1100, 300, volume, 0.22, delay + 0.14);
+  noiseBurst('bandpass', 3500, 1500, volume * 0.6, 0.2, delay);
+}
+
 function playCountdown(secondsLeft: number): void {
   if (secondsLeft > 0) tone('square', 440, 440, 0.08, 0.14);
   else tone('square', 880, 880, 0.1, 0.35);
@@ -229,6 +246,9 @@ export function playSoundEvents(events: readonly SoundEvent[]): void {
         break;
       case 'collect':
         playCollect(event.powerUp, event.own);
+        break;
+      case 'elimination':
+        playElimination(event.own);
         break;
       case 'countdown':
         playCountdown(event.secondsLeft);

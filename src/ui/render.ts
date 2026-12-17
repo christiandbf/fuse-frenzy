@@ -30,7 +30,7 @@ import {
   tileY,
 } from '../config';
 import type { SnapshotView, WireSnapshot } from '../types';
-import { openTiles, unpackBombs, unpackTileSet } from '../wire';
+import { openTiles, unpackBombs, unpackMarks, unpackTileSet } from '../wire';
 
 const HALF_TILE = TILE_SIZE / 2;
 
@@ -50,6 +50,7 @@ const COLORS = {
   flameOuter: '#ff7a1a',
   flameInner: '#ffe66d',
   visor: '#10131f',
+  eliminated: '#6b6f80',
   dim: 'rgba(8, 10, 20, 0.6)',
   label: 'rgba(16, 19, 31, 0.85)',
 };
@@ -114,7 +115,14 @@ export function decodeSnapshot(wire: WireSnapshot | null): SnapshotView | null {
     wins: wire.p.map((_, seat) => Number(wire.w[seat]) || 0),
     suddenDeath: !!wire.sd,
     celebration: decodeCelebration(wire.ce, players),
+    eliminations: decodeEliminations(wire.e, players),
   };
+}
+
+/** The snapshot's e entry (see encodeSnapshot), keeping marks of eliminated players only. Throws on malformed data. */
+function decodeEliminations(e: unknown, players: SnapshotView['players']): SnapshotView['eliminations'] {
+  if (e === undefined) return [];
+  return unpackMarks(String(e)).filter(({ seat }) => players[seat] && !players[seat].alive);
 }
 
 /** The snapshot's ce entry (see encodeSnapshot), or null if absent or not about a living player. */
@@ -149,6 +157,7 @@ export function drawFrame(
   if (!view) return;
   for (const bomb of view.bombs) drawBomb(bomb, seconds);
   for (const index of view.flames) drawFlame(index, seconds);
+  for (const mark of view.eliminations) drawEliminated(view, mark);
   const { celebration } = view;
   view.players.forEach((player, seat) => {
     if (!player.alive) return;
@@ -272,6 +281,37 @@ function drawRobotAt(x: number, y: number, facing: number, color: string, antenn
   roundedRect(-10 + dx * 3, -9 + dy * 3, 20, 11, 5, COLORS.visor);
   circle(-4 + dx * 4, -4 + dy * 3, 2.5, '#fff');
   circle(4 + dx * 4, -4 + dy * 3, 2.5, '#fff');
+  ctx.restore();
+}
+
+/** How long an eliminated robot flashes white before it shows grey, in seconds. */
+const ELIMINATION_FLASH_SECONDS = 0.15;
+
+/**
+ * An eliminated robot, where it was caught: a white flash, then grey with ✕ eyes,
+ * fading out during play but held while the round is over.
+ */
+function drawEliminated(view: SnapshotView, { seat, seconds }: SnapshotView['eliminations'][number]): void {
+  const player = view.players[seat];
+  if (!player) return;
+  const flashing = seconds < ELIMINATION_FLASH_SECONDS;
+  const fade = view.over ? 1 : Math.max(0, 1 - seconds / RULES.eliminationMarkSeconds);
+  const x = player.x * TILE_SIZE + HALF_TILE;
+  const y = player.y * TILE_SIZE + HALF_TILE;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(x, y);
+  ctx.rotate(0.25); // slumped
+  ctx.strokeStyle = '#ddd';
+  ctx.lineWidth = 2;
+  line(0, -14, 0, -20);
+  roundedRect(-14, -15, 28, 30, 11, flashing ? '#fff' : COLORS.eliminated);
+  roundedRect(-10, -9, 20, 11, 5, COLORS.visor);
+  ctx.strokeStyle = '#fff';
+  for (const eyeX of [-4, 4]) {
+    line(eyeX - 2.5, -6, eyeX + 2.5, -1);
+    line(eyeX - 2.5, -1, eyeX + 2.5, -6);
+  }
   ctx.restore();
 }
 

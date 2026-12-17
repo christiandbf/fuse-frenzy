@@ -33,7 +33,7 @@ import {
   tileY,
 } from '../config';
 import type { Bomb, Celebration, Player, ReadIntent, Round, Seat, WireSnapshot } from '../types';
-import { openTiles, packBombs, packTileSet } from '../wire';
+import { openTiles, packBombs, packMarks, packTileSet } from '../wire';
 import { blastTiles, bombAt, isWalkable, placeBomb, suddenDeathOrder, tileUnder } from './board';
 import { chooseBotMove } from './bot';
 
@@ -71,10 +71,11 @@ export function createRound(
     time: 0,
     countdown: RULES.countdownSeconds,
     over: false,
+    overSeconds: 0,
     winner: -1,
     message: '',
     celebration: null,
-    lastFallen: null,
+    lastEliminated: null,
     suddenDeathTiles,
     suddenDeathInterval: RULES.suddenDeathSeconds / suddenDeathTiles.length,
     suddenDeathStep: 0,
@@ -136,6 +137,7 @@ function createPlayer(seat: Seat, index: number, [x, y]: readonly [number, numbe
     targetY: y,
     facing: DIRECTION.DOWN,
     alive: true,
+    eliminatedAt: null,
     idle: false,
     maxBombs: RULES.startBombs,
     bombRange: RULES.startRange,
@@ -227,7 +229,10 @@ export function simulateStep(round: Round, dt: number, readIntent: ReadIntent): 
     return false;
   }
   if (round.over) {
+    round.overSeconds += dt;
+    const winner = round.players[round.winner];
     if (round.celebration) advanceCelebration(round, round.celebration, dt, readIntent);
+    else if (winner && round.overSeconds >= RULES.eliminationPauseSeconds) startCelebration(round, winner);
     return false;
   }
   round.time += dt;
@@ -297,7 +302,8 @@ function killPlayersInWallsOrFlames(round: Round): void {
     const index = tileUnder(round, player);
     if (player.alive && (round.grid[index] === TILE.WALL || round.flames.has(index))) {
       player.alive = false;
-      round.lastFallen = { x: tileX(round.board, index), y: tileY(round.board, index) };
+      player.eliminatedAt = round.time;
+      round.lastEliminated = { x: tileX(round.board, index), y: tileY(round.board, index) };
     }
   }
 }
@@ -314,7 +320,7 @@ function checkRoundOver(round: Round): boolean {
   if (alive.length === 1 && survivor) {
     round.winner = survivor.index;
     round.message = `${survivor.name} wins the round!`;
-    startCelebration(round, survivor);
+    // The board holds still on the final Elimination first, so everyone sees what happened.
   } else {
     round.message = humansLost ? 'The bots got you!' : 'Draw!';
   }
@@ -328,9 +334,9 @@ function startCelebration(round: Round, winner: Player): void {
   round.bombs = [];
   round.flames.clear();
   round.celebration = { name: null, seconds: 0, lastDirection: null };
-  if (round.lastFallen) {
-    const dx = round.lastFallen.x - Math.round(winner.x);
-    const dy = round.lastFallen.y - Math.round(winner.y);
+  if (round.lastEliminated) {
+    const dx = round.lastEliminated.x - Math.round(winner.x);
+    const dy = round.lastEliminated.y - Math.round(winner.y);
     if (dx !== 0 || dy !== 0) {
       if (Math.abs(dx) >= Math.abs(dy)) winner.facing = dx > 0 ? DIRECTION.RIGHT : DIRECTION.LEFT;
       else winner.facing = dy > 0 ? DIRECTION.DOWN : DIRECTION.UP;
@@ -375,8 +381,27 @@ function advanceCelebration(
  */
 export function nextRoundReady(round: Round): boolean {
   if (!round.over) return false;
+  if (round.winner < 0) return true;
   const { celebration } = round;
-  return !celebration || (!!celebration.name && celebration.seconds >= RULES.celebrationSeconds);
+  return !!celebration?.name && celebration.seconds >= RULES.celebrationSeconds;
+}
+
+/**
+ * The robots still marked where they were eliminated, with seconds since their Elimination.
+ * A mark lasts RULES.eliminationMarkSeconds of play; once the round is over the marks of the
+ * final moment stay until a Celebration starts, and only their age keeps counting.
+ */
+function eliminationMarks(round: Round): { seat: number; seconds: number }[] {
+  if (round.celebration) return [];
+  const marks: { seat: number; seconds: number }[] = [];
+  for (const player of round.players) {
+    if (player.alive || player.eliminatedAt === null) continue;
+    const sinceElimination = round.time - player.eliminatedAt;
+    if (sinceElimination < RULES.eliminationMarkSeconds) {
+      marks.push({ seat: player.index, seconds: sinceElimination + round.overSeconds });
+    }
+  }
+  return marks;
 }
 
 /* ---------- snapshot (network format) ---------- */
@@ -394,11 +419,13 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  *   c  countdown, whole seconds      m  message      o  over 0|1
  *   w  wins per seat                 sd sudden death warning 0|1
  *   ce only once there is a winner: [winner seat, celebration, seconds], celebration
- *      0 while the winner picks (seconds since the win), else CELEBRATIONS index + 1
+ *      0 while the winner picks (seconds since picking began), else CELEBRATIONS index + 1
  *      (seconds since it started)
+ *   e  only while some robot shows its Elimination mark: seat and seconds since, packed with packMarks
  *   op the game options (see encodeOptions): board size, bots, power-ups
  */
 export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnapshot {
+  const marks = eliminationMarks(round);
   return {
     g: openTiles(round.board)
       .map(index => round.grid[index])
@@ -426,5 +453,6 @@ export function encodeSnapshot(round: Round, wins: readonly number[]): WireSnaps
         round2(round.celebration.seconds),
       ],
     }),
+    ...(marks.length > 0 && { e: packMarks(marks) }),
   };
 }

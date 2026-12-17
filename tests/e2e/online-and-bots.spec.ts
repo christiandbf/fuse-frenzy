@@ -282,8 +282,11 @@ test('the winner of a solo round picks a celebration, and Next round waits for i
     for (const bot of window.fuseFrenzy?.round?.players.slice(1) ?? []) bot.alive = false;
   });
   await expect(page.locator('#status')).toContainText('You wins the round!');
+  // The board first holds still on the final Elimination; then the picker opens.
   const celebration = () => page.evaluate(() => window.fuseFrenzy?.round?.celebration?.name);
-  expect(await celebration()).toBeNull();
+  expect(await celebration()).toBeUndefined();
+  await expect(page.locator('#start')).toBeDisabled();
+  await expect.poll(celebration).toBeNull();
   await expect(page.locator('#start')).toBeDisabled();
 
   // Held like a person's tap: the sim reads directions held at each 60 Hz tick.
