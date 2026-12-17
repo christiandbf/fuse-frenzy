@@ -23,6 +23,7 @@ function view(changes: Partial<SnapshotView> = {}): SnapshotView {
     wins: [0, 0],
     suddenDeath: false,
     celebration: null,
+    eliminations: [],
     ...changes,
   };
 }
@@ -125,7 +126,7 @@ describe('soundEvents', () => {
     ]);
   });
 
-  test('dead players neither step nor collect', () => {
+  test('eliminated players neither step nor collect, but their Elimination is heard', () => {
     const before = view({ grid: withGrid({ [at(2, 1)]: TILE.BOMB_UP }) });
     const dead = moved(before, 0, 2, 1);
     const after = {
@@ -133,7 +134,9 @@ describe('soundEvents', () => {
       grid: withGrid({}),
       players: dead.players.map((p, i) => (i === 0 ? { ...p, alive: false } : p)),
     };
-    expect(soundEvents(before, after, [0])).toEqual([]);
+    expect(soundEvents(before, after, [0])).toEqual([{ kind: 'elimination', own: true }]);
+    expect(soundEvents(after, after, [0])).toEqual([]);
+    expect(soundEvents(before, after, [1])).toEqual([{ kind: 'elimination', own: false }]);
   });
 
   test('a celebration sounds once, when it starts', () => {

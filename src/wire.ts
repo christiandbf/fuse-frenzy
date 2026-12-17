@@ -96,3 +96,33 @@ export function unpackBombs(board: BoardSize, packed: string): { x: number; y: n
   }
   return bombs;
 }
+
+/** Elimination mark ages are sent in hundredths of a second, held at the most one character holds. */
+const MARK_MAX_HUNDREDTHS = 63;
+
+/**
+ * Elimination marks as two characters each: seat, and hundredths of a second since the
+ * Elimination (held at 0.63 s, past RULES.eliminationMarkSeconds: older marks only matter
+ * while the round is over, and then they don't fade).
+ */
+export function packMarks(marks: readonly { seat: number; seconds: number }[]): string {
+  return marks
+    .map(({ seat, seconds }) => {
+      const hundredths = Math.max(0, Math.min(MARK_MAX_HUNDREDTHS, Math.round(seconds * 100)));
+      return BASE64.charAt(seat & 63) + BASE64.charAt(hundredths);
+    })
+    .join('');
+}
+
+/** The reverse of packMarks, for data from the network: throws on anything that isn't marks. */
+export function unpackMarks(packed: string): { seat: number; seconds: number }[] {
+  if (packed.length % 2 !== 0) throw new TypeError('bad marks');
+  const marks: { seat: number; seconds: number }[] = [];
+  for (let start = 0; start < packed.length; start += 2) {
+    const seat = BASE64.indexOf(packed.charAt(start));
+    const hundredths = BASE64.indexOf(packed.charAt(start + 1));
+    if (seat < 0 || hundredths < 0 || hundredths > MARK_MAX_HUNDREDTHS) throw new TypeError('bad marks');
+    marks.push({ seat, seconds: hundredths / 100 });
+  }
+  return marks;
+}

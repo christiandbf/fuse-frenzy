@@ -26,6 +26,8 @@ export interface Player {
   targetY: number;
   facing: Direction;
   alive: boolean;
+  /** Round time of its Elimination by a Flame or a sudden-death wall, or null. */
+  eliminatedAt: number | null;
   /** Its player disconnected this round: it stands still, and doesn't count toward the last one standing. */
   idle: boolean;
   maxBombs: number;
@@ -65,13 +67,15 @@ export interface Round {
   time: number;
   countdown: number;
   over: boolean;
+  /** Seconds since the round ended: the board holds still on the final Elimination before a Celebration. */
+  overSeconds: number;
   /** Player index, or -1 for none / draw. */
   winner: number;
   message: string;
   /** The winner's Celebration once the round is over, or null (still playing, or no winner). */
   celebration: Celebration | null;
-  /** Where the last player to be eliminated stood: the winner of a Shush turns to face it. */
-  lastFallen: { x: number; y: number } | null;
+  /** Where the last player to be eliminated stood: the winner turns to face it. */
+  lastEliminated: { x: number; y: number } | null;
   /** Sudden-death order for this board: walls fill these tile indexes one by one. */
   suddenDeathTiles: readonly number[];
   /** Seconds between two sudden-death walls. */
@@ -89,7 +93,7 @@ export interface Round {
 export interface Celebration {
   /** null while the winner is still picking. */
   name: CelebrationName | null;
-  /** Seconds since the round ended, while picking; seconds since it started, once picked. */
+  /** Seconds since the winner began picking, while picking; seconds since it started, once picked. */
   seconds: number;
   /** The winner's direction last tick: a pick takes a fresh press, not a key still held from play. */
   lastDirection: Direction | null;
@@ -111,6 +115,8 @@ export interface WireSnapshot {
   sd: 0 | 1;
   /** Only once a round has a winner: [winner seat, celebration (0 picking, else CELEBRATIONS index + 1), seconds]. */
   ce?: [seat: number, celebration: number, seconds: number];
+  /** Only while some robot shows its Elimination mark: packed with packMarks. */
+  e?: string;
   op: [board: number, bots: number, powerUps: number, dropRate: number]; // see encodeOptions
 }
 
@@ -129,4 +135,6 @@ export interface SnapshotView {
   suddenDeath: boolean;
   /** The winner's Celebration (name null while they pick), or null. */
   celebration: { seat: number; name: CelebrationName | null; seconds: number } | null;
+  /** Eliminated robots still marked where they were caught, with seconds since their Elimination. */
+  eliminations: { seat: number; seconds: number }[];
 }

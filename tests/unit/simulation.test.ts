@@ -275,8 +275,13 @@ describe('humans', () => {
 });
 
 describe('celebration', () => {
-  /** You (seat 0, local) and three bots, through the countdown: the bots are then knocked out, so you win. */
-  function winAsHuman(intent: { direction: Intent['direction'] | null }) {
+  const PAUSE_TICKS = Math.ceil(RULES.eliminationPauseSeconds / TICK) + 1;
+
+  /**
+   * You (seat 0, local) and three bots, through the countdown: the bots are then eliminated, so you win.
+   * Unless `holdOnWin`, it also plays through the pause on the final Elimination, up to the pick.
+   */
+  function winAsHuman(intent: { direction: Intent['direction'] | null }, { holdOnWin = false } = {}) {
     const round = createRound([{ name: 'You', kind: 'local', id: 0 }, ...bots().slice(1)], {
       endWhenNoHumans: false,
       rng: seededRng(1),
@@ -296,8 +301,33 @@ describe('celebration', () => {
       for (let i = 0; i < ticks; i++) simulateStep(round, TICK, readIntent);
     };
     step();
+    if (!holdOnWin) step(PAUSE_TICKS);
     return { round, step };
   }
+
+  test('a win first holds still on the final Elimination, the eliminated robot marked', () => {
+    const intent = { direction: DIRECTION.NONE as Intent['direction'] };
+    const { round, step } = winAsHuman(intent, { holdOnWin: true });
+    expect(round).toMatchObject({ over: true, winner: 0, celebration: null });
+    expect(round.flames.size).toBeGreaterThan(0);
+    expect(round.bombs).toHaveLength(1);
+    expect(encodeSnapshot(round, [0, 0, 0, 0]).e).toBe('DA'); // seat 3, just now
+    expect(nextRoundReady(round)).toBe(false);
+
+    // A press during the pause picks nothing, and the board stays as it was.
+    step(5);
+    intent.direction = DIRECTION.UP;
+    step(PAUSE_TICKS - 10);
+    expect(round.celebration).toBeNull();
+    expect(round.flames.size).toBeGreaterThan(0);
+    expect(encodeSnapshot(round, [0, 0, 0, 0]).e?.charAt(0)).toBe('D');
+
+    step(10);
+    expect(round.celebration?.name).toBeNull();
+    expect(encodeSnapshot(round, [0, 0, 0, 0]).e).toBeUndefined();
+    step(10); // still held from the pause: not a fresh press
+    expect(round.celebration?.name).toBeNull();
+  });
 
   test('a win clears every flame and bomb, and the winner faces where the last opponent fell', () => {
     const { round } = winAsHuman({ direction: DIRECTION.NONE });
@@ -356,7 +386,7 @@ describe('celebration', () => {
       const round = createRound(bots(2), { endWhenNoHumans: false, rng: seededRng(seed) });
       for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, noHumans);
       (round.players[1] as Round['players'][number]).alive = false;
-      simulateStep(round, TICK, noHumans);
+      for (let tick = 0; tick <= PAUSE_TICKS; tick++) simulateStep(round, TICK, noHumans);
       for (let tick = 0; tick < Math.floor(RULES.botCelebrationPickSeconds / TICK) - 2; tick++) {
         simulateStep(round, TICK, noHumans);
       }
@@ -380,6 +410,23 @@ describe('celebration', () => {
     expect(nextRoundReady(round)).toBe(false);
     step(10);
     expect(nextRoundReady(round)).toBe(true);
+  });
+
+  test('an eliminated robot stays marked for a moment during play', () => {
+    const round = createRound(bots(3), { endWhenNoHumans: false, rng: seededRng(1) });
+    for (let tick = 0; tick < 130; tick++) simulateStep(round, TICK, noHumans);
+    const victim = round.players[2] as Round['players'][number];
+    round.flames.set(round.board.cols * Math.round(victim.y) + Math.round(victim.x), 0.1);
+    simulateStep(round, TICK, noHumans);
+    expect(victim).toMatchObject({ alive: false, eliminatedAt: round.time });
+    expect(round.over).toBe(false);
+    expect(encodeSnapshot(round, [0, 0, 0]).e).toBe('CA'); // seat 2, just now
+    for (let tick = 0; tick < Math.floor(RULES.eliminationMarkSeconds / TICK) - 2; tick++) {
+      simulateStep(round, TICK, noHumans);
+    }
+    expect(encodeSnapshot(round, [0, 0, 0]).e?.charAt(0)).toBe('C');
+    for (let tick = 0; tick < 4; tick++) simulateStep(round, TICK, noHumans);
+    expect(encodeSnapshot(round, [0, 0, 0]).e).toBeUndefined();
   });
 
   test('a draw has no celebration and the next round can start at once', () => {

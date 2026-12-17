@@ -26,6 +26,8 @@ export type SoundEvent =
   | { kind: 'explosion'; count: number }
   /** A power-up was collected; own when a player on this device collected it. */
   | { kind: 'collect'; powerUp: PowerUpTile; own: boolean }
+  /** A player was eliminated; own when it was a player on this device. */
+  | { kind: 'elimination'; own: boolean }
   /** The countdown shows a new number of seconds; 0 means the round just started. */
   | { kind: 'countdown'; secondsLeft: number }
   /** The winner's Celebration just started. */
@@ -95,6 +97,11 @@ export function soundEvents(
   if (celebration && !prev.celebration?.name) events.push({ kind: 'celebration', name: celebration });
 
   const isOwn = (seat: number | null) => seat !== null && ownSeats.includes(seat);
+
+  // Eliminations: a player alive last frame isn't now.
+  next.players.forEach((player, seat) => {
+    if (prev.players[seat]?.alive && !player.alive) events.push({ kind: 'elimination', own: isOwn(seat) });
+  });
 
   // Steps: a living player of this device is now on a neighbouring tile.
   for (const seat of ownSeats) {
