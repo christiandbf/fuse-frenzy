@@ -19,7 +19,7 @@ import {
   tileIndex,
 } from '../config';
 import type { Player, Round } from '../types';
-import { blastTiles, bombsOwnedBy, isWalkable, placeBomb, tileUnder } from './board';
+import { blastTiles, bombsOwnedBy, isWalkable, placeBomb, slidePath, tileUnder } from './board';
 
 type TileTest = (x: number, y: number) => boolean;
 
@@ -73,11 +73,16 @@ export function chooseBotMove(round: Round, bot: Player): Direction {
   );
 }
 
-/** Tiles that are burning, will be hit by a bomb, or are about to become sudden-death walls. */
-function dangerousTiles(round: Round): Set<number> {
+/**
+ * Tiles that are burning, will be hit by a bomb (from anywhere a kicked one may still slide to),
+ * or are about to become sudden-death walls.
+ */
+export function dangerousTiles(round: Round): Set<number> {
   const danger = new Set(round.flames.keys());
   for (const bomb of round.bombs) {
-    for (const index of blastTiles(round, bomb.x, bomb.y, bomb.range)) danger.add(index);
+    for (const { x, y } of slidePath(round, bomb)) {
+      for (const index of blastTiles(round, x, y, bomb.range)) danger.add(index);
+    }
   }
   const lookahead = RULES.botSuddenDeathLookahead;
   if (round.time > lookahead.fromTime) {

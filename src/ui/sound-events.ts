@@ -115,17 +115,22 @@ export function soundEvents(
     if (tilesMoved === 1) events.push({ kind: 'step' });
   }
 
-  // Bombs dropped: one that wasn't there last frame.
+  // Bombs dropped: one that wasn't there last frame, nor the tile a kicked one slid on to.
   const bombTile = (bomb: { x: number; y: number }) => tileIndex(next.board, bomb.x, bomb.y);
-  const bombsBefore = new Set(prev.bombs.map(bombTile));
+  /** Where a Bomb of the last frame may be now: its tile, and the next one if it was sliding. */
+  const reach = ({ x, y, slide }: SnapshotView['bombs'][number]): number[] =>
+    slide ? [bombTile({ x, y }), bombTile({ x: x + slide.dx, y: y + slide.dy })] : [bombTile({ x, y })];
+  const bombsBefore = new Set(prev.bombs.flatMap(reach));
   const bombsAfter = new Set(next.bombs.map(bombTile));
   for (const tile of bombsAfter) {
     if (!bombsBefore.has(tile)) events.push({ kind: 'bomb', own: isOwn(actorOn(prev, next, tile, isOwn)) });
   }
 
-  // Explosions: bombs that vanished into flame.
+  // Explosions: bombs that vanished into flame (where they stood, or slid on to).
   const flames = new Set(next.flames);
-  const exploded = [...bombsBefore].filter(tile => !bombsAfter.has(tile) && flames.has(tile)).length;
+  const exploded = prev.bombs.filter(bomb =>
+    reach(bomb).some(tile => !bombsAfter.has(tile) && flames.has(tile)),
+  ).length;
   if (exploded > 0) events.push({ kind: 'explosion', count: exploded });
 
   // Power-ups collected: one turned to floor without flames on it (with flames, it burned).

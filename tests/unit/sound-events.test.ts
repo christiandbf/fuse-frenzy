@@ -115,6 +115,21 @@ describe('soundEvents', () => {
     expect(soundEvents(armed, blown, [0])).toEqual([{ kind: 'explosion', count: 2 }]);
   });
 
+  test('a kicked Bomb sliding onto the next tile is not a new Bomb', () => {
+    const slide = { dx: 1, dy: 0, progress: 0.4 };
+    const sliding = view({ bombs: [{ x: 3, y: 3, fuse: 2, slide }] });
+    const onward = view({ bombs: [{ x: 4, y: 3, fuse: 1.9, slide: { ...slide, progress: -0.4 } }] });
+    const stopped = view({ bombs: [{ x: 4, y: 3, fuse: 1.9 }] });
+    expect(soundEvents(sliding, onward, [0])).toEqual([]);
+    expect(soundEvents(sliding, stopped, [0])).toEqual([]);
+  });
+
+  test('a kicked Bomb that slides into a Flame is heard going off', () => {
+    const sliding = view({ bombs: [{ x: 3, y: 3, fuse: 2, slide: { dx: 0, dy: 1, progress: 0.4 } }] });
+    const blown = view({ flames: [at(3, 4), at(3, 5)] });
+    expect(soundEvents(sliding, blown, [0])).toEqual([{ kind: 'explosion', count: 1 }]);
+  });
+
   test('collecting a power-up, but not one that burns', () => {
     const before = view({
       grid: withGrid({ [at(1, 1)]: TILE.RANGE_UP, [at(5, 5)]: TILE.SPEED_UP, [at(8, 8)]: TILE.BOMB_UP }),

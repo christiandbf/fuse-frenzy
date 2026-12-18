@@ -34,7 +34,18 @@ import {
 } from '../config';
 import type { Bomb, Celebration, Player, ReadIntent, Round, Seat, WireSnapshot } from '../types';
 import { openTiles, packBombs, packMarks, packTileSet } from '../wire';
-import { blastTiles, bombAt, isWalkable, placeBomb, suddenDeathOrder, tileUnder } from './board';
+import {
+  blastTiles,
+  bombAt,
+  isWalkable,
+  kickBomb,
+  placeBomb,
+  robotOn,
+  shoveRobot,
+  slideBomb,
+  suddenDeathOrder,
+  tileUnder,
+} from './board';
 import { chooseBotMove } from './bot';
 
 export { suddenDeathOrder } from './board';
@@ -89,6 +100,8 @@ const POWER_UP_TILES: Record<PowerUpKind, PowerUpTile> = {
   bomb: TILE.BOMB_UP,
   range: TILE.RANGE_UP,
   speed: TILE.SPEED_UP,
+  kick: TILE.KICK,
+  shove: TILE.SHOVE,
 };
 
 /**
@@ -142,6 +155,9 @@ function createPlayer(seat: Seat, index: number, [x, y]: readonly [number, numbe
     maxBombs: RULES.startBombs,
     bombRange: RULES.startRange,
     speed: RULES.startSpeed,
+    kick: false,
+    shove: false,
+    shoved: false,
     bombPresses: seat.bombPresses ?? 0,
   };
 }
@@ -169,10 +185,18 @@ function randomCrateDrop(round: Round): Tile {
 
 /**
  * Move a player for dt seconds. Players walk from tile centre to tile centre;
- * they can reverse mid-step but only turn once they reach a centre.
+ * they can reverse mid-step but only turn once they reach a centre. From a centre,
+ * walking into a Bomb kicks it (with Kick), and walking into a robot shoves it
+ * (with Shove: robots are then solid, even when the Shove has nowhere to send them).
  */
-function movePlayer(round: Round, player: Player, direction: Direction, dt: number): void {
-  let distanceLeft = player.speed * dt;
+function movePlayer(
+  round: Round,
+  player: Player,
+  direction: Direction,
+  dt: number,
+  speed = player.speed,
+): void {
+  let distanceLeft = speed * dt;
   while (distanceLeft > 1e-6) {
     const [dx, dy] = DIRECTION_VECTORS[direction];
     const atTarget = player.x === player.targetX && player.y === player.targetY;
@@ -181,7 +205,15 @@ function movePlayer(round: Round, player: Player, direction: Direction, dt: numb
       player.facing = direction;
       const nextX = player.targetX + dx;
       const nextY = player.targetY + dy;
-      if (!isWalkable(round, nextX, nextY)) return;
+      if (!isWalkable(round, nextX, nextY)) {
+        if (player.kick) kickBomb(round, nextX, nextY, direction);
+        return;
+      }
+      const other = player.shove ? robotOn(round, nextX, nextY, player) : undefined;
+      if (other) {
+        shoveRobot(round, other, direction);
+        return;
+      }
       player.targetX = nextX;
       player.targetY = nextY;
     } else if (
@@ -213,6 +245,8 @@ function collectPowerUp(round: Round, player: Player): void {
   if (tile === TILE.BOMB_UP) player.maxBombs = Math.min(RULES.maxBombs, player.maxBombs + 1);
   if (tile === TILE.RANGE_UP) player.bombRange = Math.min(RULES.maxRange, player.bombRange + 1);
   if (tile === TILE.SPEED_UP) player.speed = Math.min(RULES.maxSpeed, player.speed + RULES.speedStep);
+  if (tile === TILE.KICK) player.kick = true;
+  if (tile === TILE.SHOVE) player.shove = true;
   if (isPowerUp(tile)) round.grid[index] = TILE.FLOOR;
 }
 
@@ -248,24 +282,28 @@ export function simulateStep(round: Round, dt: number, readIntent: ReadIntent): 
 }
 
 function updatePlayer(round: Round, player: Player, dt: number, readIntent: ReadIntent): void {
-  let direction: Direction;
+  let direction: Direction = DIRECTION.NONE;
   if (player.kind === 'bot') {
-    direction = chooseBotMove(round, player); // may place a bomb itself
+    if (!player.shoved) direction = chooseBotMove(round, player); // may place a bomb itself
   } else {
     // Disconnected (null): the robot finishes its step, then stands idle until the round ends.
     const intent = player.idle ? null : readIntent(player);
-    if (!intent) {
-      player.idle = true;
-      movePlayer(round, player, DIRECTION.NONE, dt);
-      return;
-    }
-    direction = intent.direction;
-    if (intent.bombPresses !== player.bombPresses) {
-      player.bombPresses = intent.bombPresses;
-      placeBomb(round, player);
+    if (!intent) player.idle = true;
+    else {
+      direction = intent.direction;
+      if (intent.bombPresses !== player.bombPresses) {
+        player.bombPresses = intent.bombPresses;
+        placeBomb(round, player);
+      }
     }
   }
-  movePlayer(round, player, direction, dt);
+  if (player.shoved) {
+    // Knocked back: it slides to its target and can't steer until it arrives.
+    movePlayer(round, player, DIRECTION.NONE, dt, RULES.kickSpeed);
+    if (player.x === player.targetX && player.y === player.targetY) player.shoved = false;
+  } else {
+    movePlayer(round, player, player.idle ? DIRECTION.NONE : direction, dt);
+  }
   collectPowerUp(round, player);
 }
 
@@ -273,6 +311,7 @@ function updateBombs(round: Round, dt: number): void {
   // Iterate over a copy: chain reactions remove other bombs from the list.
   for (const bomb of [...round.bombs]) {
     if (!round.bombs.includes(bomb)) continue;
+    slideBomb(round, bomb, dt);
     bomb.fuse -= dt;
     if (bomb.fuse <= 0 || round.flames.has(tileIndex(round.board, bomb.x, bomb.y))) explode(round, bomb);
   }
@@ -415,7 +454,7 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  *
  *   g  grid as one string, fixed walls left out (see openTiles)
  *   p  players: [x, y, alive 0|1, facing, name, peerId]
- *   b  bombs, packed with packBombs           f  tiles on fire, packed with packTileSet
+ *   b  bombs, with any Kick slide, packed with packBombs      f  tiles on fire, packed with packTileSet
  *   c  countdown, whole seconds      m  message      o  over 0|1
  *   w  wins per seat                 sd sudden death warning 0|1
  *   ce only once there is a winner: [winner seat, celebration, seconds], celebration

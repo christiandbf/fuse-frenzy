@@ -7,6 +7,7 @@ import {
   encodeOptions,
   type GameOptions,
   MAX_PLAYERS,
+  RULES,
   sanitizeOptions,
 } from '../../src/config';
 import { createRound, encodeSnapshot } from '../../src/sim/simulation';
@@ -35,7 +36,7 @@ describe('options', () => {
     const options: GameOptions = {
       board: 'large',
       bots: 5,
-      powerUps: { bomb: true, range: false, speed: true },
+      powerUps: { bomb: true, range: false, speed: true, kick: false, shove: true },
       dropRate: 'many',
     };
     expect(decodeOptions(encodeOptions(options))).toEqual(options);
@@ -43,7 +44,17 @@ describe('options', () => {
   });
 
   test('from the network are rejected when out of range', () => {
-    for (const bad of [null, [0, 0, 0], [9, -1, 7, 2], [0, 8, 7, 2], [0, -1, 7, 9], [0, 1.5, 7, 2], 'x']) {
+    for (const bad of [
+      null,
+      [0, 0, 0],
+      [0, -1, 32, 2],
+      [0, -1, -1, 2],
+      [9, -1, 7, 2],
+      [0, 8, 7, 2],
+      [0, -1, 7, 9],
+      [0, 1.5, 7, 2],
+      'x',
+    ]) {
       expect(() => decodeOptions(bad), JSON.stringify(bad)).toThrow();
     }
   });
@@ -54,19 +65,18 @@ describe('options', () => {
       {
         ...DEFAULT_OPTIONS,
         dropRate: 'few',
-        powerUps: { bomb: true, range: true, speed: false },
+        powerUps: { ...DEFAULT_OPTIONS.powerUps, speed: false },
       },
     );
   });
 
   test('read as one line', () => {
     expect(describeOptions(DEFAULT_OPTIONS)).toBe('Normal board · bots fill to 4 · power-ups: Normal');
-    expect(describeOptions({ ...LARGE, powerUps: { bomb: true, range: true, speed: false } })).toBe(
-      'Large board · 3 bots · power-ups: Few (no Speed)',
-    );
-    expect(describeOptions({ ...LARGE, powerUps: { bomb: false, range: false, speed: false } })).toBe(
-      'Large board · 3 bots · power-ups: Off',
-    );
+    expect(
+      describeOptions({ ...LARGE, powerUps: { ...DEFAULT_OPTIONS.powerUps, speed: false, shove: false } }),
+    ).toBe('Large board · 3 bots · power-ups: Few (no Speed, Shove)');
+    const allOff = { bomb: false, range: false, speed: false, kick: false, shove: false };
+    expect(describeOptions({ ...LARGE, powerUps: allOff })).toBe('Large board · 3 bots · power-ups: Off');
   });
 });
 
@@ -137,6 +147,26 @@ describe('snapshot', () => {
     // Then the Celebration, once the marks are gone.
     round.celebration = { name: 'robotDance', seconds: 1234.56, lastDirection: null };
     expect(bytes()).toBeLessThan(1024);
+  });
+
+  test('carries the slide of a kicked Bomb, even its largest value on a Large board', () => {
+    const round = createRound(guests(2), { endWhenNoHumans: false, options: LARGE, rng: () => 0.5 });
+    const { cols, rows } = round.board;
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 2, owner: 0 });
+    round.bombs.push({ x: 5, y: 1, fuse: 2, range: 2, owner: 1, slide: { direction: 1, progress: -0.5 } });
+    round.bombs.push({
+      x: cols - 1,
+      y: rows - 1,
+      fuse: RULES.bombFuseSeconds,
+      range: 2,
+      owner: 1,
+      slide: { direction: 4, progress: 0.49 },
+    });
+    expect(decodeSnapshot(encodeSnapshot(round, [0, 0]))?.bombs).toEqual([
+      { x: 3, y: 1, fuse: 2 },
+      { x: 5, y: 1, fuse: 2, slide: { dx: 0, dy: -1, progress: -0.5 } },
+      { x: cols - 1, y: rows - 1, fuse: RULES.bombFuseSeconds, slide: { dx: 1, dy: 0, progress: 0.375 } },
+    ]);
   });
 
   test('carries the Elimination marks, and ignores marks that make no sense', () => {

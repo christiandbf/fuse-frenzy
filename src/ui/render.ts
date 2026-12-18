@@ -58,6 +58,8 @@ const POWER_UP_ICONS: Record<PowerUpTile, string> = {
   [TILE.BOMB_UP]: '💣',
   [TILE.RANGE_UP]: '🔥',
   [TILE.SPEED_UP]: '⚡',
+  [TILE.KICK]: '👟',
+  [TILE.SHOVE]: '🤚',
 };
 
 let canvas: HTMLCanvasElement;
@@ -231,9 +233,9 @@ function drawPowerUp(left: number, top: number, tile: PowerUpTile): void {
 
 /* ---------- pieces ---------- */
 
-function drawBomb({ x, y, fuse }: { x: number; y: number; fuse: number }, seconds: number): void {
-  const left = x * TILE_SIZE;
-  const top = y * TILE_SIZE;
+function drawBomb({ x, y, fuse, slide }: SnapshotView['bombs'][number], seconds: number): void {
+  const left = (x + (slide ? slide.dx * slide.progress : 0)) * TILE_SIZE;
+  const top = (y + (slide ? slide.dy * slide.progress : 0)) * TILE_SIZE;
   const pulseSpeed = fuse < 0.8 ? 24 : 9; // pulses faster just before exploding
   const pulse = 1 + Math.sin(seconds * pulseSpeed) * 0.08;
   circle(left + 20, top + 22, 14 * pulse, COLORS.bomb);

@@ -6,7 +6,16 @@
  * No DOM.
  */
 
-import { type BoardSize, isFixedWall, RULES, tileIndex, tileX, tileY } from './config';
+import {
+  type BoardSize,
+  DIRECTION_VECTORS,
+  isFixedWall,
+  type MovingDirection,
+  RULES,
+  tileIndex,
+  tileX,
+  tileY,
+} from './config';
 
 const openTilesCache = new Map<string, readonly number[]>();
 
@@ -60,18 +69,46 @@ export function unpackTileSet(board: BoardSize, packed: string): number[] {
 
 /** Fuse steps (tenths of a second) a bomb can show: up to RULES.bombFuseSeconds, so the two stay in step. */
 const FUSE_STEPS = Math.round(RULES.bombFuseSeconds * 10) + 1;
+/** Slide progress is sent in eighths of a tile. */
+const SLIDE_STEPS = 8;
+/** Slide states a bomb can show: standing still (0), or one of four directions times SLIDE_STEPS. */
+const SLIDE_STATES = 1 + 4 * SLIDE_STEPS;
 /** Characters per packed bomb: three base64 digits hold 18 bits. */
 const BOMB_CHARS = 3;
 
-/** Bombs as three characters each: tile index and fuse in tenths of a second. */
+/**
+ * A Bomb as a Guest sees it. slide: only while kicked, the step (dx, dy) it slides along and how
+ * far it is from the centre of its tile (x, y) along it, from -0.5 to 0.5.
+ */
+export interface BombView {
+  x: number;
+  y: number;
+  fuse: number;
+  slide?: { dx: number; dy: number; progress: number };
+}
+
+/**
+ * Bombs as three characters each: tile index, fuse in tenths of a second and slide state
+ * (0 standing still, else 1 + (direction - 1) * 8 + eighths of a tile past -0.5 from its centre).
+ * The largest, on a Large board, still fits the 18 bits (a unit test checks).
+ */
 export function packBombs(
   board: BoardSize,
-  bombs: readonly { x: number; y: number; fuse: number }[],
+  bombs: readonly {
+    x: number;
+    y: number;
+    fuse: number;
+    slide?: { direction: MovingDirection; progress: number };
+  }[],
 ): string {
   return bombs
-    .map(({ x, y, fuse }) => {
+    .map(({ x, y, fuse, slide }) => {
       const tenths = Math.max(0, Math.min(FUSE_STEPS - 1, Math.round(fuse * 10)));
-      let value = tileIndex(board, x, y) * FUSE_STEPS + tenths;
+      const steps = slide
+        ? Math.max(0, Math.min(SLIDE_STEPS - 1, Math.floor((slide.progress + 0.5) * SLIDE_STEPS)))
+        : 0;
+      const slideState = slide ? 1 + (slide.direction - 1) * SLIDE_STEPS + steps : 0;
+      let value = (tileIndex(board, x, y) * FUSE_STEPS + tenths) * SLIDE_STATES + slideState;
       let chars = '';
       for (let i = 0; i < BOMB_CHARS; i++, value >>= 6) chars = BASE64.charAt(value & 63) + chars;
       return chars;
@@ -80,9 +117,9 @@ export function packBombs(
 }
 
 /** The reverse of packBombs, for data from the network: throws on anything that isn't a bomb on the board. */
-export function unpackBombs(board: BoardSize, packed: string): { x: number; y: number; fuse: number }[] {
+export function unpackBombs(board: BoardSize, packed: string): BombView[] {
   if (packed.length % BOMB_CHARS !== 0) throw new TypeError('bad bombs');
-  const bombs: { x: number; y: number; fuse: number }[] = [];
+  const bombs: BombView[] = [];
   for (let start = 0; start < packed.length; start += BOMB_CHARS) {
     let value = 0;
     for (const char of packed.slice(start, start + BOMB_CHARS)) {
@@ -90,9 +127,21 @@ export function unpackBombs(board: BoardSize, packed: string): { x: number; y: n
       if (digit < 0) throw new TypeError('bad bombs');
       value = value * 64 + digit;
     }
-    const index = Math.floor(value / FUSE_STEPS);
+    const slideState = value % SLIDE_STATES;
+    const fuseAndTile = Math.floor(value / SLIDE_STATES);
+    const index = Math.floor(fuseAndTile / FUSE_STEPS);
     if (index >= board.cols * board.rows) throw new TypeError('bomb off the board');
-    bombs.push({ x: tileX(board, index), y: tileY(board, index), fuse: (value % FUSE_STEPS) / 10 });
+    const bomb: BombView = {
+      x: tileX(board, index),
+      y: tileY(board, index),
+      fuse: (fuseAndTile % FUSE_STEPS) / 10,
+    };
+    if (slideState > 0) {
+      const direction = (Math.floor((slideState - 1) / SLIDE_STEPS) + 1) as MovingDirection;
+      const [dx, dy] = DIRECTION_VECTORS[direction];
+      bomb.slide = { dx, dy, progress: ((slideState - 1) % SLIDE_STEPS) / SLIDE_STEPS - 0.5 };
+    }
+    bombs.push(bomb);
   }
   return bombs;
 }
