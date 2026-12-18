@@ -304,6 +304,31 @@ test('the winner of a solo round picks a celebration, and Next round waits for i
   expect(errors).toEqual([]);
 });
 
+test("a click held like a person's on Next round starts the next solo round", async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto('/');
+  await page.click('#solo');
+  await expect
+    .poll(() => page.evaluate(() => window.fuseFrenzy?.round?.countdown ?? 1))
+    .toBeLessThanOrEqual(0);
+  await page.evaluate(() => {
+    const you = window.fuseFrenzy?.round?.players[0];
+    if (you) you.alive = false;
+  });
+  await expect(page.locator('#start')).toBeEnabled();
+  // page.click presses and releases within one frame; a person holds the button across several,
+  // and the HUD redraws every frame, so the button must survive redraws mid-click.
+  const box = await page.locator('#start').boundingBox();
+  if (!box) throw new Error('Next round has no box');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.fuseFrenzy?.round?.over)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test('a room uses the options chosen when it was created, and guests see them', async ({ context }) => {
   await context.addInitScript(installLocalRelay);
   const errors: string[] = [];
