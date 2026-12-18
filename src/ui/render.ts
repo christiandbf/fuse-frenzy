@@ -140,8 +140,6 @@ function decodeCelebration(ce: unknown, players: SnapshotView['players']): Snaps
 export interface DrawOptions {
   /** 0..1, how far players move towards their new position each frame (1 = no smoothing). */
   smoothing?: number;
-  /** Outline this player (the guest's own robot). */
-  highlightPeerId?: string | null;
 }
 
 /**
@@ -152,7 +150,7 @@ export interface DrawOptions {
 export function drawFrame(
   view: SnapshotView | null,
   seconds: number,
-  { smoothing = 1, highlightPeerId = null }: DrawOptions = {},
+  { smoothing = 1 }: DrawOptions = {},
 ): void {
   if (view) fitCanvas(view.board);
   drawBoard(view ? view.grid : null);
@@ -166,7 +164,7 @@ export function drawFrame(
     const position = smoothPosition(seat, player, smoothing);
     if (seat === celebration?.seat) return; // drawn on top of the dimmed board
     const color = PLAYER_COLORS[seat] ?? '#fff';
-    drawRobot(position.x, position.y, player.facing, color, player.peerId === highlightPeerId);
+    drawRobot(position.x, position.y, player.facing, color);
   });
   if (celebration) drawCelebration(view, celebration, seconds);
   if (view.countdown > 0) drawCountdown(view.countdown);
@@ -250,21 +248,8 @@ function drawFlame(index: number, seconds: number): void {
   circle(centreX, centreY, 12 + Math.sin(seconds * 40 + index) * 3, COLORS.flameInner);
 }
 
-function drawRobot(
-  tileXPos: number,
-  tileYPos: number,
-  facing: number,
-  color: string,
-  highlighted: boolean,
-): void {
-  const x = tileXPos * TILE_SIZE + HALF_TILE;
-  const y = tileYPos * TILE_SIZE + HALF_TILE;
-  drawRobotAt(x, y, facing, color);
-  if (highlighted) {
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x - 18, y - 18, 36, 36);
-  }
+function drawRobot(tileXPos: number, tileYPos: number, facing: number, color: string): void {
+  drawRobotAt(tileXPos * TILE_SIZE + HALF_TILE, tileYPos * TILE_SIZE + HALF_TILE, facing, color);
 }
 
 /** A robot centred on pixel (x, y), optionally tilted by `tilt` radians. */

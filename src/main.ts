@@ -382,11 +382,7 @@ function frame(now: number): void {
     try {
       view = decodeSnapshot(currentWireSnapshot());
       updateHud(view);
-      const isGuest = mode === MODE.GUEST;
-      drawFrame(view, now / 1000, {
-        smoothing: isGuest ? 0.3 : 1,
-        highlightPeerId: isGuest ? myPeerId() : null,
-      });
+      drawFrame(view, now / 1000, { smoothing: mode === MODE.GUEST ? 0.3 : 1 });
     } catch {
       $('status').textContent = 'Received bad data from the room.';
     }
