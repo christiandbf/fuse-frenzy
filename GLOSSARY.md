@@ -65,7 +65,7 @@ A tile that burns briefly after a **Bomb** goes off: it eliminates any player on
 _Avoid_: fire
 
 **Power-up**:
-An upgrade a destroyed crate may leave behind, which a player collects by walking onto it: one more **Bomb** at a time, longer **Flames**, faster movement, **Kick** or **Shove**, for the rest of the **Round**.
+An upgrade a destroyed crate may leave behind, which a player collects by walking onto it: one more **Bomb** at a time, longer **Flames**, faster movement, **Kick** or **Shove**, for the rest of the **Round**. When a robot is eliminated and the **Round** goes on, every **Power-up** it gained scatters onto free floor at random across the **Board**, for the others to collect.
 _Avoid_: item, bonus, pickup
 
 **Kick**:

@@ -11,6 +11,10 @@ import {
   RULES,
   spawnPoints,
   TILE,
+  type Tile,
+  tileIndex,
+  tileX,
+  tileY,
 } from '../../src/config';
 import { dangerousTiles } from '../../src/sim/bot';
 import {
@@ -656,5 +660,166 @@ describe('kick and shove', () => {
     intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
     step(10);
     expect(them).toMatchObject({ alive: false, targetX: 4 }); // caught once mostly on the Flame
+  });
+});
+
+describe('Power-ups scatter on an Elimination', () => {
+  type Robot = Round['players'][number];
+  const still: Intent = { direction: DIRECTION.NONE, bombPresses: 0 };
+
+  /** `seats` local players on an empty board (no crates), past the countdown, standing still. */
+  function arena(seats = 3, seed = 7) {
+    const round = createRound(
+      Array.from({ length: seats }, (_, i) => ({ name: `P${i}`, kind: 'local' as const, id: i })),
+      { endWhenNoHumans: false, rng: seededRng(seed) },
+    );
+    round.countdown = 0;
+    round.grid = round.grid.map(tile => (tile === TILE.WALL ? tile : TILE.FLOOR));
+    const robots = round.players as Robot[];
+    const step = () => simulateStep(round, TICK, () => still);
+    const at = (x: number, y: number) => tileIndex(round.board, x, y);
+    const powerUps = () => round.grid.filter(isPowerUp);
+    /** Leave only these tiles as floor; every other open tile becomes a crate. */
+    const floorOnly = (...tiles: number[]) => {
+      round.grid = round.grid.map((tile, i) => (tile === TILE.WALL || tiles.includes(i) ? tile : TILE.CRATE));
+    };
+    const place = (robot: Robot, x: number, y: number) =>
+      Object.assign(robot, { x, y, targetX: x, targetY: y });
+    /** Catch a robot in a Flame where it stands. */
+    const burn = (robot: Robot) => {
+      round.grid[at(robot.x, robot.y)] = TILE.FLOOR;
+      round.flames.set(at(robot.x, robot.y), 0.5);
+    };
+    return { round, robots, step, at, powerUps, floorOnly, place, burn };
+  }
+  /** 2 Bomb, 1 range, 3 Speed, Kick and Shove: 8 Power-ups gained. */
+  const loaded = (robot: Robot) =>
+    Object.assign(robot, {
+      maxBombs: RULES.startBombs + 2,
+      bombRange: RULES.startRange + 1,
+      speed: RULES.startSpeed + 3 * RULES.speedStep,
+      kick: true,
+      shove: true,
+    });
+  const count = (tiles: Tile[], tile: Tile) => tiles.filter(t => t === tile).length;
+
+  test('every Power-up the robot gained lands on the board', () => {
+    const { round, robots, step, powerUps, burn } = arena();
+    burn(loaded(robots[0] as Robot));
+    step();
+    expect(round.over).toBe(false);
+    const tiles = powerUps();
+    expect(tiles).toHaveLength(8);
+    expect(count(tiles, TILE.BOMB_UP)).toBe(2);
+    expect(count(tiles, TILE.RANGE_UP)).toBe(1);
+    expect(count(tiles, TILE.SPEED_UP)).toBe(3);
+    expect(count(tiles, TILE.KICK)).toBe(1);
+    expect(count(tiles, TILE.SHOVE)).toBe(1);
+  });
+
+  test('a robot with the starting Bombs, range and speed drops nothing', () => {
+    const { robots, step, powerUps, burn } = arena();
+    burn(robots[0] as Robot);
+    step();
+    expect(powerUps()).toEqual([]);
+  });
+
+  test('they land only on free floor: no Flame, Bomb, robot or other Power-up', () => {
+    const { round, robots, step, at, floorOnly, place, burn } = arena();
+    const [victim, a, b] = robots as [Robot, Robot, Robot];
+    // Ten floor tiles, five of them taken: a robot, a Bomb, a Power-up, a Flame, another robot.
+    floorOnly(
+      at(5, 5),
+      at(6, 5),
+      at(7, 5),
+      at(5, 7),
+      at(6, 7),
+      at(7, 7),
+      at(5, 9),
+      at(6, 9),
+      at(7, 9),
+      at(9, 9),
+    );
+    burn(place(loaded(victim), 3, 3));
+    place(a, 6, 5);
+    place(b, 9, 9);
+    round.bombs.push({ x: 7, y: 5, fuse: 2, range: 1, owner: 1 });
+    round.grid[at(5, 9)] = TILE.RANGE_UP;
+    round.flames.set(at(6, 9), 0.5);
+    step();
+    expect(round.over).toBe(false);
+    const landed = round.grid.flatMap((tile, i) => (isPowerUp(tile) && i !== at(5, 9) ? [i] : []));
+    expect(landed).toEqual([at(5, 5), at(5, 7), at(6, 7), at(7, 7), at(7, 9)]);
+  });
+
+  test('without room for them all, the extras are lost', () => {
+    const { robots, step, at, powerUps, floorOnly, burn } = arena();
+    floorOnly(at(5, 5), at(6, 5), at(7, 5));
+    burn(loaded(robots[0] as Robot));
+    step();
+    expect(powerUps()).toHaveLength(3);
+  });
+
+  test('robots eliminated on the same tick drop in Seat order, onto tiles still free', () => {
+    const { round, robots, step, at, floorOnly, place, burn } = arena(4);
+    const [first, second, a, b] = robots as [Robot, Robot, Robot, Robot];
+    floorOnly(at(7, 7)); // room for one Power-up only
+    burn(place(Object.assign(second, { shove: true }), 3, 3));
+    burn(place(Object.assign(first, { kick: true }), 5, 5));
+    place(a, 11, 11);
+    place(b, 11, 9);
+    step();
+    expect(round.over).toBe(false);
+    expect(round.grid[at(7, 7)]).toBe(TILE.KICK);
+    expect(round.grid.filter(isPowerUp)).toEqual([TILE.KICK]);
+  });
+
+  test('a Sudden death wall scatters them too, even onto a tile about to be walled', () => {
+    const { round, robots, step, floorOnly, place } = arena();
+    const [victim, a, b] = robots as [Robot, Robot, Robot];
+    const [wallNow, wallNext] = round.suddenDeathTiles as [number, number];
+    const xy = (index: number) => [tileX(round.board, index), tileY(round.board, index)] as const;
+    floorOnly(wallNow, wallNext);
+    place(Object.assign(victim, { kick: true }), ...xy(wallNow));
+    place(a, 7, 7);
+    place(b, 9, 7);
+    round.time = RULES.suddenDeathStart; // the next tick walls `wallNow` in
+    step();
+    expect(victim.alive).toBe(false);
+    expect(round.grid[wallNow]).toBe(TILE.WALL);
+    expect(round.grid[wallNext]).toBe(TILE.KICK);
+  });
+
+  test('nothing scatters when the Elimination ends the Round', () => {
+    const { round, robots, step, powerUps, burn } = arena(2);
+    burn(loaded(robots[0] as Robot));
+    step();
+    expect(round.over).toBe(true);
+    expect(powerUps()).toEqual([]);
+  });
+
+  test('an Idle robot keeps its Power-ups until it is blown up', () => {
+    const { round, robots, powerUps, burn } = arena();
+    const leaver = loaded(robots[0] as Robot);
+    const step = () => simulateStep(round, TICK, player => (player === leaver ? null : still));
+    step();
+    expect(leaver.idle).toBe(true);
+    expect(powerUps()).toEqual([]);
+    burn(leaver);
+    step();
+    expect(powerUps()).toHaveLength(8);
+  });
+
+  test('where they land comes from the seed', () => {
+    const scatter = (seed: number) => {
+      const { round, robots, step, burn } = arena(4, seed);
+      for (const robot of robots.slice(0, 2)) burn(loaded(robot));
+      step();
+      expect(round.over).toBe(false);
+      expect(round.grid.filter(isPowerUp)).toHaveLength(16);
+      return [...round.grid];
+    };
+    expect(scatter(7)).toEqual(scatter(7));
+    expect(scatter(7)).not.toEqual(scatter(8));
   });
 });
