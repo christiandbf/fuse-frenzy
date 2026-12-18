@@ -312,14 +312,19 @@ test('a room uses the options chosen when it was created, and guests see them', 
   await host.selectOption('#opt-board', 'large');
   await host.selectOption('#opt-bots', '5');
   await host.uncheck('#opt-speed');
+  await host.uncheck('#opt-shove');
   await host.selectOption('#opt-rate', 'many');
   const code = await hostRoom(host);
-  await expect(host.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+  await expect(host.locator('#options')).toHaveText(
+    'Large board · 5 bots · power-ups: Many (no Speed, Shove)',
+  );
 
   const guest = await openPage(context, errors);
   await joinAs(guest, 'Luis', code);
   // A waiting Guest already sees the Room's options.
-  await expect(guest.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+  await expect(guest.locator('#options')).toHaveText(
+    'Large board · 5 bots · power-ups: Many (no Speed, Shove)',
+  );
   await expect(host.locator('#status')).toContainText('2/8 players');
   await host.bringToFront();
   await host.click('#start');
@@ -332,7 +337,9 @@ test('a room uses the options chosen when it was created, and guests see them', 
   expect(round?.board).toEqual({ cols: 19, rows: 15 });
 
   await guest.bringToFront();
-  await expect(guest.locator('#options')).toHaveText('Large board · 5 bots · power-ups: Many (no Speed)');
+  await expect(guest.locator('#options')).toHaveText(
+    'Large board · 5 bots · power-ups: Many (no Speed, Shove)',
+  );
   await expect(guest.locator('#score span')).toHaveCount(7);
   expect(await guest.evaluate(() => (document.getElementById('c') as HTMLCanvasElement).width)).toBe(19 * 40);
   expect(errors).toEqual([]);
@@ -363,7 +370,7 @@ test('solo options are remembered, and a solo game keeps at least one bot', asyn
   await page.goto('/');
   await page.click('#advanced summary');
   await page.selectOption('#opt-bots', '0');
-  for (const kind of ['bomb', 'range', 'speed']) await page.uncheck(`#opt-${kind}`);
+  for (const kind of ['bomb', 'range', 'speed', 'kick', 'shove']) await page.uncheck(`#opt-${kind}`);
   await expect(page.locator('#opt-rate')).toBeDisabled();
   await expect(page.locator('#opt-rate')).toHaveValue('off');
   // Switching one back on brings back the rate chosen before.

@@ -176,7 +176,7 @@ function playExplosion(count: number): void {
 }
 
 /** Same rising arpeggio for every power-up; the top note says which one it was. */
-const COLLECT_TOP_NOTE: Record<PowerUpTile, number> = { B: 1047, R: 1319, S: 1568 };
+const COLLECT_TOP_NOTE: Record<PowerUpTile, number> = { B: 1047, R: 1319, S: 1568, K: 1760, H: 2093 };
 
 function playCollect(powerUp: PowerUpTile, own: boolean): void {
   const volume = own ? 0.12 : 0.04;

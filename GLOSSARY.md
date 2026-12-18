@@ -65,8 +65,16 @@ A tile that burns briefly after a **Bomb** goes off: it eliminates any player on
 _Avoid_: fire
 
 **Power-up**:
-An upgrade a destroyed crate may leave behind, which a player collects by walking onto it: one more **Bomb** at a time, longer **Flames**, or faster movement, for the rest of the **Round**.
+An upgrade a destroyed crate may leave behind, which a player collects by walking onto it: one more **Bomb** at a time, longer **Flames**, faster movement, **Kick** or **Shove**, for the rest of the **Round**.
 _Avoid_: item, bonus, pickup
+
+**Kick**:
+A **Power-up** that lets a player send a **Bomb** sliding by walking into it; it slides until something blocks it, its fuse still burning.
+_Avoid_: push, punch, throw
+
+**Shove**:
+A **Power-up** that lets a player knock another robot back one tile by walking into it, if that tile is free to walk on.
+_Avoid_: push, bump
 
 **Sudden death**:
 The end phase of a long **Round**, when walls close in tile by tile from the edges until no one can survive.

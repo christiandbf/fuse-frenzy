@@ -26,10 +26,13 @@ export const TILE = {
   BOMB_UP: 'B', // +1 bomb you can have on the board at once
   RANGE_UP: 'R', // +1 explosion range
   SPEED_UP: 'S', // faster movement
+  KICK: 'K', // walk into a bomb to send it sliding
+  SHOVE: 'H', // walk into a robot to knock it back a tile
 } as const;
 
 export type Tile = (typeof TILE)[keyof typeof TILE];
-export type PowerUpTile = typeof TILE.BOMB_UP | typeof TILE.RANGE_UP | typeof TILE.SPEED_UP;
+export type PowerUpTile =
+  typeof TILE.BOMB_UP | typeof TILE.RANGE_UP | typeof TILE.SPEED_UP | typeof TILE.KICK | typeof TILE.SHOVE;
 
 /* ---------- directions ---------- */
 
@@ -114,7 +117,7 @@ export const RULES = {
   // Chance that a destroyed crate leaves a power-up, for each drop rate option,
   // and how that chance splits between the power-up types switched on.
   powerUpDropChance: { off: 0, few: 0.2, normal: 0.38, many: 0.6 },
-  powerUpShares: { bomb: 0.14, range: 0.14, speed: 0.1 },
+  powerUpShares: { bomb: 0.14, range: 0.14, speed: 0.1, kick: 0.02, shove: 0.02 }, // Kick and Shove are scarce: about one each a Normal round
 
   bombFuseSeconds: 2.3,
   flameSeconds: 0.5,
@@ -126,6 +129,7 @@ export const RULES = {
   startSpeed: 3.6, // tiles per second
   maxSpeed: 6,
   speedStep: 0.6,
+  kickSpeed: 10, // tiles per second: a kicked Bomb, or a shoved robot, slides this fast
 
   suddenDeathStart: 90, // seconds into the round when walls start closing in
   suddenDeathSeconds: 51, // how long the walls take to fill the board, whatever its size
@@ -187,7 +191,7 @@ export interface GameOptions {
 export const DEFAULT_OPTIONS: GameOptions = {
   board: 'normal',
   bots: 'fill',
-  powerUps: { bomb: true, range: true, speed: true },
+  powerUps: { bomb: true, range: true, speed: true, kick: true, shove: true },
   dropRate: 'normal',
 };
 
@@ -225,7 +229,7 @@ export function sanitizeOptions(value: unknown): GameOptions {
 
 /**
  * Game options as four numbers, for the snapshot: board size index, bot count
- * (-1 for 'fill'), power-ups switched on as bits (bomb 1, range 2, speed 4), drop rate index.
+ * (-1 for 'fill'), power-ups switched on as bits (bomb 1, range 2, speed 4, kick 8, shove 16), drop rate index.
  */
 export function encodeOptions(options: GameOptions): [number, number, number, number] {
   return [
@@ -243,8 +247,8 @@ export function decodeOptions(wire: unknown): GameOptions {
   const board = BOARD_SIZE_NAMES[boardIndex];
   const dropRate = DROP_RATES[rateIndex];
   const botCount = bots === -1 ? 'fill' : bots;
-  if (!board || !dropRate || !isBotCount(botCount) || !Number.isInteger(bits))
-    throw new TypeError('bad options');
+  const bitsValid = Number.isInteger(bits) && bits >= 0 && bits < 1 << POWER_UP_KINDS.length;
+  if (!board || !dropRate || !isBotCount(botCount) || !bitsValid) throw new TypeError('bad options');
   return {
     board,
     bots: botCount,
@@ -358,7 +362,11 @@ export const tileX = (board: BoardSize, index: number): number => index % board.
 export const tileY = (board: BoardSize, index: number): number => Math.floor(index / board.cols);
 
 export const isPowerUp = (tile: string | undefined): tile is PowerUpTile =>
-  tile === TILE.BOMB_UP || tile === TILE.RANGE_UP || tile === TILE.SPEED_UP;
+  tile === TILE.BOMB_UP ||
+  tile === TILE.RANGE_UP ||
+  tile === TILE.SPEED_UP ||
+  tile === TILE.KICK ||
+  tile === TILE.SHOVE;
 
 /** The outer border and every even/even tile are permanent walls. */
 export const isFixedWall = ({ cols, rows }: BoardSize, x: number, y: number): boolean =>

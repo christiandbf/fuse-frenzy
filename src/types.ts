@@ -1,4 +1,13 @@
-import type { BoardSize, CelebrationName, Direction, GameOptions, PowerUpTile, Tile } from './config';
+import type {
+  BoardSize,
+  CelebrationName,
+  Direction,
+  GameOptions,
+  MovingDirection,
+  PowerUpTile,
+  Tile,
+} from './config';
+import type { BombView } from './wire';
 
 /** Who controls a seat: keyboard/touch on this machine, an online guest, or the AI. */
 export type SeatKind = 'local' | 'net' | 'bot';
@@ -33,6 +42,12 @@ export interface Player {
   maxBombs: number;
   bombRange: number;
   speed: number;
+  /** Has the Kick Power-up: walking into a Bomb sends it sliding. */
+  kick: boolean;
+  /** Has the Shove Power-up: walking into a robot knocks it back a tile. */
+  shove: boolean;
+  /** Being shoved: it slides to its target tile and can't steer until it arrives. */
+  shoved: boolean;
   /** Inputs send a running count of bomb presses; a bomb drops when it changes. */
   bombPresses: number;
 }
@@ -43,6 +58,11 @@ export interface Bomb {
   fuse: number;
   range: number;
   owner: number;
+  /**
+   * Set while kicked: the direction it slides, and how far it is from the centre of its tile (x, y)
+   * along it, from -0.5 to 0.5: (x, y) is the tile it mostly sits on. Absent while it stands still.
+   */
+  slide?: { direction: MovingDirection; progress: number };
 }
 
 /** What a human wants to do this tick. */
@@ -126,7 +146,7 @@ export interface SnapshotView {
   options: GameOptions;
   grid: string;
   players: { x: number; y: number; alive: boolean; facing: number; name: string; peerId: string }[];
-  bombs: { x: number; y: number; fuse: number }[];
+  bombs: BombView[];
   flames: number[];
   countdown: number;
   message: string;

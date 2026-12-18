@@ -6,10 +6,13 @@ import {
   DIRECTION,
   type GameOptions,
   isPowerUp,
+  POWER_UP_KINDS,
+  type PowerUpKind,
   RULES,
   spawnPoints,
   TILE,
 } from '../../src/config';
+import { dangerousTiles } from '../../src/sim/bot';
 import {
   createRound,
   encodeSnapshot,
@@ -31,6 +34,9 @@ const bots = (count = 4): Seat[] =>
   Array.from({ length: count }, (_, i) => ({ name: `Bot ${i}`, kind: 'bot' }));
 const { cols: COLS, rows: ROWS } = BOARD_SIZES.normal;
 const withOptions = (changes: Partial<GameOptions>): GameOptions => ({ ...DEFAULT_OPTIONS, ...changes });
+/** Power-up settings with only `kinds` switched on. */
+const only = (...kinds: PowerUpKind[]): GameOptions['powerUps'] =>
+  Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, kinds.includes(kind)])) as GameOptions['powerUps'];
 const noHumans = () => null;
 const TICK = 1 / 60;
 const MAX_TICKS = 9000; // 150 s: well past sudden death
@@ -131,13 +137,13 @@ describe('power-up options', () => {
   }
 
   test('switched-off power-ups never drop', () => {
-    const drops = dropsWith(withOptions({ powerUps: { bomb: false, range: false, speed: true } }));
+    const drops = dropsWith(withOptions({ powerUps: only('speed') }));
     expect(drops.length).toBeGreaterThan(0);
     expect(new Set(drops)).toEqual(new Set([TILE.SPEED_UP]));
   });
 
   test('nothing drops with every power-up off, or the drop rate off', () => {
-    expect(dropsWith(withOptions({ powerUps: { bomb: false, range: false, speed: false } }))).toEqual([]);
+    expect(dropsWith(withOptions({ powerUps: only() }))).toEqual([]);
     expect(dropsWith(withOptions({ dropRate: 'off' }))).toEqual([]);
   });
 
@@ -147,10 +153,14 @@ describe('power-up options', () => {
       return round.crateDrops.at(-1)?.below ?? 0;
     };
     expect(total(DEFAULT_OPTIONS)).toBeCloseTo(0.38);
-    expect(total(withOptions({ powerUps: { bomb: true, range: true, speed: false } }))).toBeCloseTo(0.28);
-    expect(
-      total(withOptions({ dropRate: 'many', powerUps: { bomb: false, range: false, speed: true } })),
-    ).toBeCloseTo((0.6 * 0.1) / 0.38);
+    const shares = RULES.powerUpShares;
+    const allShares = shares.bomb + shares.range + shares.speed + shares.kick + shares.shove;
+    expect(total(withOptions({ powerUps: { ...DEFAULT_OPTIONS.powerUps, speed: false } }))).toBeCloseTo(
+      0.38 * (1 - shares.speed / allShares),
+    );
+    expect(total(withOptions({ dropRate: 'many', powerUps: only('speed') }))).toBeCloseTo(
+      (0.6 * shares.speed) / allShares,
+    );
   });
 
   test('more drop with a higher drop rate', () => {
@@ -437,5 +447,214 @@ describe('celebration', () => {
     simulateStep(round, TICK, noHumans);
     expect(round).toMatchObject({ over: true, winner: -1, celebration: null });
     expect(nextRoundReady(round)).toBe(true);
+  });
+});
+
+describe('kick and shove', () => {
+  /**
+   * Two local players on an empty board (no crates), past the countdown. Each moves by
+   * its own intent: set `intents[seat].direction` and step.
+   */
+  function arena(
+    you: { x: number; y: number; kick?: boolean; shove?: boolean },
+    them: { x: number; y: number },
+  ) {
+    const round = createRound(
+      [
+        { name: 'You', kind: 'local', id: 0 },
+        { name: 'Them', kind: 'local', id: 1 },
+      ],
+      { endWhenNoHumans: false, rng: seededRng(1) },
+    );
+    round.countdown = 0;
+    round.grid = round.grid.map(tile => (tile === TILE.WALL ? tile : TILE.FLOOR));
+    const [a, b] = round.players as [Round['players'][number], Round['players'][number]];
+    Object.assign(a, { x: you.x, y: you.y, targetX: you.x, targetY: you.y });
+    Object.assign(a, { kick: !!you.kick, shove: !!you.shove });
+    Object.assign(b, { x: them.x, y: them.y, targetX: them.x, targetY: them.y });
+    const intents: Intent[] = [
+      { direction: DIRECTION.NONE, bombPresses: 0 },
+      { direction: DIRECTION.NONE, bombPresses: 0 },
+    ];
+    const step = (ticks = 1) => {
+      for (let i = 0; i < ticks; i++) simulateStep(round, TICK, player => intents[player.index] ?? null);
+    };
+    const at = (x: number, y: number) => y * round.board.cols + x;
+    return { round, you: a, them: b, intents, step, at };
+  }
+
+  test('walking onto a Kick or a Shove Power-up gives it for the rest of the round', () => {
+    const { round, you, intents, step, at } = arena({ x: 1, y: 1 }, { x: 1, y: 11 });
+    round.grid[at(2, 1)] = TILE.KICK;
+    round.grid[at(3, 1)] = TILE.SHOVE;
+    expect(you).toMatchObject({ kick: false, shove: false });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step(40);
+    expect(you).toMatchObject({ kick: true, shove: true });
+    expect(round.grid[at(2, 1)]).toBe(TILE.FLOOR);
+    expect(round.grid[at(3, 1)]).toBe(TILE.FLOOR);
+  });
+
+  test('a kicked Bomb slides until a wall stops it, its fuse still burning', () => {
+    const { round, you, intents, step } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(5);
+    expect(round.bombs[0]?.slide?.direction).toBe(DIRECTION.RIGHT);
+    step(60);
+    expect(round.bombs[0]).toMatchObject({ x: COLS - 2, y: 1, owner: 1 });
+    expect(round.bombs[0]?.slide).toBeUndefined();
+    expect(round.bombs[0]?.fuse).toBeCloseTo(2 - 66 * TICK);
+    expect(you).toMatchObject({ x: 2, y: 1 });
+  });
+
+  test('without Kick, walking into a Bomb leaves it where it is', () => {
+    const { round, you, intents, step } = arena({ x: 2, y: 1 }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step(30);
+    expect(round.bombs[0]).toMatchObject({ x: 3, y: 1 });
+    expect(you).toMatchObject({ x: 2, y: 1 });
+  });
+
+  test.each([
+    ['a crate', TILE.CRATE],
+    ['a Power-up', TILE.SPEED_UP],
+  ] as const)('a kicked Bomb stops before %s', (_, tile) => {
+    const { round, intents, step, at } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    round.grid[at(8, 1)] = tile;
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(60);
+    expect(round.bombs[0]).toMatchObject({ x: 7, y: 1 });
+    expect(round.grid[at(8, 1)]).toBe(tile);
+  });
+
+  test.each([
+    ['another Bomb', 9, 8],
+    ['a robot', 6, 5],
+  ] as const)('a kicked Bomb stops before %s', (what, blockX, stopX) => {
+    const { round, intents, step } = arena(
+      { x: 2, y: 1, kick: true },
+      { x: what === 'a robot' ? 6 : 1, y: what === 'a robot' ? 1 : 11 },
+    );
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 0 });
+    if (what === 'another Bomb') round.bombs.push({ x: blockX, y: 1, fuse: 2, range: 1, owner: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(60);
+    expect(round.bombs[0]).toMatchObject({ x: stopX, y: 1 });
+  });
+
+  test('a sliding Bomb counts as on the tile it mostly sits on', () => {
+    const { round, intents, step } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(3); // 4 ticks: 0.67 of a tile from (3, 1)
+    expect(round.bombs[0]).toMatchObject({ x: 4, y: 1 });
+    expect(round.bombs[0]?.slide?.progress).toBeCloseTo(4 / 6 - 1);
+  });
+
+  test('a robot heading into the tile a Bomb slides towards stops it, and never stands on it', () => {
+    const { round, them, intents, step } = arena({ x: 2, y: 1, kick: true }, { x: 7, y: 1 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 0 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(12); // the Bomb is just past the centre of (5, 1)
+    intents[1] = { direction: DIRECTION.LEFT, bombPresses: 0 }; // into (6, 1), where it is heading
+    step(60);
+    expect(round.bombs[0]).toMatchObject({ x: 5, y: 1 });
+    expect(round.bombs[0]?.slide).toBeUndefined();
+    expect(them).toMatchObject({ x: 6, y: 1 });
+  });
+
+  test('bots see the danger where a sliding Bomb will stop', () => {
+    const { round, intents, step } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    const at = (x: number, y: number) => y * COLS + x;
+    const danger = dangerousTiles(round);
+    expect(danger.has(at(COLS - 2, 1))).toBe(true); // where it stops, against the wall
+    expect(danger.has(at(COLS - 2, 2))).toBe(true); // and its blast from there
+  });
+
+  test('a kicked Bomb that slides into a Flame goes off there', () => {
+    const { round, intents, step, at } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    round.bombs.push({ x: 3, y: 1, fuse: 2, range: 1, owner: 1 });
+    round.flames.set(at(6, 1), 5);
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(30);
+    expect(round.bombs).toEqual([]);
+    expect(round.flames.has(at(7, 1))).toBe(true); // range 1, from (6, 1)
+  });
+
+  test('you can walk off the Bomb you just dropped without kicking it', () => {
+    const { round, intents, step } = arena({ x: 2, y: 1, kick: true }, { x: 1, y: 11 });
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 1 };
+    step();
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 1 };
+    step(30);
+    expect(round.bombs[0]).toMatchObject({ x: 2, y: 1 });
+    expect(round.bombs[0]?.slide).toBeUndefined();
+  });
+
+  test('a Shove knocks the other robot back one tile, and it cannot steer meanwhile', () => {
+    const { you, them, intents, step } = arena({ x: 2, y: 1, shove: true }, { x: 3, y: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    intents[1] = { direction: DIRECTION.LEFT, bombPresses: 0 };
+    step();
+    intents[0] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(3);
+    expect(them.x).toBeGreaterThan(3); // still sliding right, though pressing left
+    intents[1] = { direction: DIRECTION.NONE, bombPresses: 0 };
+    step(10);
+    expect(them).toMatchObject({ x: 4, y: 1, shoved: false });
+    expect(you).toMatchObject({ x: 2, y: 1 });
+  });
+
+  test('a Shove that has nowhere to send the robot blocks you instead', () => {
+    const { round, you, them, intents, step, at } = arena({ x: 2, y: 1, shove: true }, { x: 3, y: 1 });
+    round.grid[at(4, 1)] = TILE.CRATE;
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step(30);
+    expect(them).toMatchObject({ x: 3, y: 1 });
+    expect(you).toMatchObject({ x: 2, y: 1 });
+  });
+
+  test('without Shove, robots walk through each other', () => {
+    const { you, them, intents, step } = arena({ x: 2, y: 1 }, { x: 3, y: 1 });
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step(30);
+    expect(them).toMatchObject({ x: 3, y: 1 });
+    expect(you.x).toBeGreaterThan(3);
+  });
+
+  test('an Idle robot can be shoved, into a Flame', () => {
+    const { round, them, intents, step, at } = arena({ x: 2, y: 1, shove: true }, { x: 3, y: 1 });
+    round.players.push({ ...them, index: 2, kind: 'bot', name: 'Bot' }); // keeps the round going
+    round.players[2] = Object.assign(round.players[2] as Round['players'][number], {
+      x: 1,
+      y: 11,
+      targetX: 1,
+      targetY: 11,
+    });
+    intents.length = 1; // seat 1 disconnects: its robot stands idle
+    step();
+    expect(them.idle).toBe(true);
+    round.flames.set(at(4, 1), 5);
+    intents[0] = { direction: DIRECTION.RIGHT, bombPresses: 0 };
+    step(10);
+    expect(them).toMatchObject({ alive: false, targetX: 4 }); // caught once mostly on the Flame
   });
 });
