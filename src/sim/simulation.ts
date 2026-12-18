@@ -277,8 +277,10 @@ export function simulateStep(round: Round, dt: number, readIntent: ReadIntent): 
   updateBombs(round, dt);
   updateFlames(round, dt);
   advanceSuddenDeath(round);
-  killPlayersInWallsOrFlames(round);
-  return checkRoundOver(round);
+  const eliminated = eliminatePlayersInWallsOrFlames(round);
+  if (checkRoundOver(round)) return true;
+  for (const player of eliminated) scatterPowerUps(round, player);
+  return false;
 }
 
 function updatePlayer(round: Round, player: Player, dt: number, readIntent: ReadIntent): void {
@@ -336,14 +338,56 @@ function advanceSuddenDeath(round: Round): void {
   }
 }
 
-function killPlayersInWallsOrFlames(round: Round): void {
+/** Eliminate every robot caught in a wall or a Flame; returns them in Seat order. */
+function eliminatePlayersInWallsOrFlames(round: Round): Player[] {
+  const eliminated: Player[] = [];
   for (const player of round.players) {
     const index = tileUnder(round, player);
     if (player.alive && (round.grid[index] === TILE.WALL || round.flames.has(index))) {
       player.alive = false;
       player.eliminatedAt = round.time;
       round.lastEliminated = { x: tileX(round.board, index), y: tileY(round.board, index) };
+      eliminated.push(player);
     }
+  }
+  return eliminated;
+}
+
+/**
+ * How many of each Power-up a player gained over its starting Bombs, range and speed.
+ * Ones collected at a cap left no trace. Keyed by kind, so a new Power-up can't be left out.
+ */
+const GAINED: Record<PowerUpKind, (player: Player) => number> = {
+  bomb: player => player.maxBombs - RULES.startBombs,
+  range: player => player.bombRange - RULES.startRange,
+  speed: player => Math.round((player.speed - RULES.startSpeed) / RULES.speedStep),
+  kick: player => (player.kick ? 1 : 0),
+  shove: player => (player.shove ? 1 : 0),
+};
+
+const gainedPowerUps = (player: Player): PowerUpTile[] =>
+  POWER_UP_KINDS.flatMap(kind =>
+    Array.from({ length: Math.max(0, GAINED[kind](player)) }, () => POWER_UP_TILES[kind]),
+  );
+
+/**
+ * Scatter an eliminated player's Power-ups onto random free floor across the board:
+ * no Bomb, Flame, robot or Power-up on it. Without room for them all, a random few land.
+ */
+function scatterPowerUps(round: Round, player: Player): void {
+  const drops = gainedPowerUps(player);
+  if (drops.length === 0) return;
+  const free = round.grid.flatMap((tile, index) => {
+    const x = tileX(round.board, index);
+    const y = tileY(round.board, index);
+    const isFree =
+      tile === TILE.FLOOR && !round.flames.has(index) && !bombAt(round, x, y) && !robotOn(round, x, y);
+    return isFree ? [index] : [];
+  });
+  while (drops.length > 0 && free.length > 0) {
+    const [drop] = drops.splice(Math.floor(round.rng() * drops.length), 1);
+    const [index] = free.splice(Math.floor(round.rng() * free.length), 1);
+    if (drop !== undefined && index !== undefined) round.grid[index] = drop;
   }
 }
 
