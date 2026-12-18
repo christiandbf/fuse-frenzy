@@ -248,7 +248,9 @@ function updateHud(view: SnapshotView | null): void {
   const startButton = $<HTMLButtonElement>('start');
   startButton.hidden = mode === MODE.GUEST;
   startButton.disabled = !canStart;
-  startButton.textContent = round ? 'Next round' : 'Start round';
+  // Only when it changes: swapping the label's text node between mousedown and mouseup cancels the click.
+  const label = round ? 'Next round' : 'Start round';
+  if (startButton.textContent !== label) startButton.textContent = label;
 
   $('options').textContent = optionsSummary(view);
 
