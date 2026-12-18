@@ -8,16 +8,16 @@
 <meta name="description" content="Fuse Frenzy is a grid-based bomb arena game in the style of Bomberman for up to four players on one device, or eight online. Drop bombs, break crates, grab power-ups and be the last robot standing. Play against bots, two on one keyboard, or online with a room code.">
 </head>
 <body>
-<h1>FUSE FRENZY</h1>
+<h1><img class="logo" src="/src/icon.svg" alt=""><span>FUSE FRENZY</span></h1>
 <button type="button" id="mute" aria-label="Sound on" aria-pressed="false">🔊</button>
 <div id="menu">
-  <p>Blow up crates, grab power-ups, be the last one standing.</p>
-  <div><button type="button" id="solo">1 player vs bots</button><button type="button" id="duo">2 players, one keyboard</button></div>
-  <p><b>Online</b> (up to 8)<br><input id="name" maxlength="10" placeholder="Your name"></p>
-  <div><button type="button" id="host" disabled>Create room</button> <input id="code" maxlength="4" placeholder="Room code"><button type="button" id="join" disabled>Join</button></div>
+  <p><span aria-hidden="true">💥</span> Blow up crates, grab power-ups, be the last one standing.</p>
+  <div><button type="button" id="solo"><span aria-hidden="true">🤖</span> 1 player vs bots</button><button type="button" id="duo"><span aria-hidden="true">👥</span> 2 players, one keyboard</button></div>
+  <p><span aria-hidden="true">🌐</span> <b>Online</b> (up to 8)<br><input id="name" maxlength="10" placeholder="Your name"></p>
+  <div><button type="button" id="host" disabled><span aria-hidden="true">➕</span> Create room</button> <input id="code" maxlength="4" placeholder="Room code"><button type="button" id="join" disabled><span aria-hidden="true">🚪</span> Join</button></div>
   <p id="net">Checking online play…</p>
   <details id="advanced">
-    <summary>Advanced options</summary>
+    <summary><span aria-hidden="true">⚙️</span> Advanced options</summary>
     <div class="options">
       <label>Board <select id="opt-board"><option value="normal">Normal (15×13)</option><option value="large">Large (19×15)</option></select></label>
       <label>Bots <select id="opt-bots"><option value="fill">Fill to 4 seats</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></label>
@@ -26,7 +26,7 @@
       <p class="hint">Solo and two-player games seat at most 4, with at least one opponent. A room keeps these options until it closes.</p>
     </div>
   </details>
-  <p class="hint">Player 1: WASD + Space (arrows also work when alone)<br>Player 2: arrows + Enter</p>
+  <p class="hint"><span aria-hidden="true">⌨️</span> Player 1: WASD + Space (arrows also work when alone)<br>Player 2: arrows + Enter</p>
 </div>
 <div id="game" hidden>
   <div id="score"></div>

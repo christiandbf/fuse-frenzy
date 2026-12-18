@@ -393,3 +393,9 @@ test('the tab icon is inlined into the page as a data: URL, not fetched', async 
   await page.goto('/');
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /^data:image\/svg\+xml,/);
 });
+
+test('the title logo is inlined into the page as markup, not fetched', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('h1 svg.logo .spark')).toBeVisible();
+  await expect(page.locator('img[src*="icon.svg"]')).toHaveCount(0);
+});

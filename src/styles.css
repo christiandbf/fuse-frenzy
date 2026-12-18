@@ -8,20 +8,83 @@
 
 body {
   margin: 0;
-  background: #171a2b;
+  background: radial-gradient(circle at 50% 0%, #232a4a, #171a2b 70%) fixed #171a2b;
   color: #eef;
   font:
-    15px system-ui,
+    15px ui-rounded,
+    "SF Pro Rounded",
+    "Nunito",
+    "Segoe UI Rounded",
+    system-ui,
     sans-serif;
   text-align: center;
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* The menu screen: title and card centred on screen, top-aligned and scrolling when taller. */
+body:has(#menu:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding: 16px 0;
+}
+
+/* Keep the title clear of the mute button on narrow screens. */
+@media (max-width: 560px) {
+  body:has(#menu:not([hidden])) {
+    padding-top: 56px;
+  }
+}
+
 h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
   margin: 12px 0 4px;
+  font-size: 22px;
+  font-weight: 900;
   letter-spacing: 0.08em;
   color: #ffcb4d;
+  text-shadow:
+    0 2px 0 #a8324a,
+    0 0 16px rgba(255, 122, 26, 0.4);
+}
+
+h1 .logo {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  overflow: visible;
+  filter: drop-shadow(0 2px 0 #a8324a);
+}
+
+body:has(#menu:not([hidden])) h1 .logo {
+  width: clamp(40px, 12vw, 56px);
+  height: clamp(40px, 12vw, 56px);
+}
+
+body:has(#menu:not([hidden])) h1 {
+  margin: auto 0 12px;
+  font-size: clamp(30px, 8vw, 48px);
+  letter-spacing: 0.1em;
+  text-shadow:
+    0 3px 0 #a8324a,
+    0 0 22px rgba(255, 122, 26, 0.45);
+}
+
+#menu {
+  width: calc(100% - 24px);
+  max-width: 520px;
+  margin: 0 auto auto;
+  padding: 14px 6px;
+  background: rgba(31, 36, 64, 0.92);
+  border: 2px solid #343b66;
+  border-radius: 18px;
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 p {
@@ -43,11 +106,33 @@ input {
 }
 
 button {
+  position: relative;
   cursor: pointer;
+  font-weight: 700;
 }
 
-button:hover {
+/* Fills the gap a lifted button leaves below it, so a pointer on its bottom edge stays over it. */
+button::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -6px;
+}
+
+/* Touch-pad buttons sit 3px apart and never lift: a bigger hit area would steal taps from neighbours. */
+#dirs button::after,
+#boom::after {
+  content: none;
+}
+
+button:hover,
+button:focus-visible {
   border-color: #ffcb4d;
+}
+
+/* An outline, not a shadow: forced-colors mode keeps it, and the hover glow can't replace it. */
+button:focus-visible {
+  outline: 3px solid #ffcb4d;
+  outline-offset: 2px;
 }
 
 button:disabled {
@@ -182,4 +267,92 @@ select:disabled {
 .options fieldset label {
   margin: 0 6px;
   white-space: nowrap;
+}
+
+/* ---------- motion: only for players who haven't asked to reduce it ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  button {
+    transition:
+      transform 0.12s ease,
+      box-shadow 0.12s ease,
+      border-color 0.12s ease;
+  }
+
+  @media (hover: hover) {
+    button:not(:disabled):hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 16px rgba(255, 203, 77, 0.25);
+    }
+  }
+
+  button:not(:disabled):focus-visible {
+    transform: translateY(-2px);
+  }
+
+  button:not(:disabled):active {
+    transform: translateY(0);
+  }
+
+  /* Restarts each time the menu is shown again. */
+  #menu {
+    animation: menu-in 0.35s ease-out;
+  }
+
+  /* The bomb rocks on its base; the tile behind it stays still. */
+  body:has(#menu:not([hidden])) h1 .logo .bomb {
+    transform-box: view-box;
+    transform-origin: 16px 28px;
+    animation: bomb-wobble 2.4s ease-in-out infinite;
+  }
+
+  body:has(#menu:not([hidden])) h1 .logo .spark,
+  body:has(#menu:not([hidden])) h1 .logo .glow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spark-flicker 0.6s steps(2, jump-none) infinite alternate;
+  }
+
+  body:has(#menu:not([hidden])) h1 .logo .glow {
+    animation-name: spark-glow;
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes bomb-wobble {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes spark-glow {
+  from {
+    opacity: 0.15;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 0.45;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes spark-flicker {
+  from {
+    transform: scale(0.75);
+    fill: #ff7a1a;
+  }
+  to {
+    transform: scale(1.25);
+    fill: #ffe66d;
+  }
 }
