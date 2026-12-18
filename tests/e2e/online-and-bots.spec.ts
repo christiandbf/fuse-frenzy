@@ -329,6 +329,31 @@ test("a click held like a person's on Next round starts the next solo round", as
   expect(errors).toEqual([]);
 });
 
+for (const key of ['Enter', 'Space']) {
+  test(`${key} on a focused Next round button starts the next solo round`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto('/');
+    await page.click('#solo');
+    await expect
+      .poll(() => page.evaluate(() => window.fuseFrenzy?.round?.countdown ?? 1))
+      .toBeLessThanOrEqual(0);
+    // The bots got you: Space and Enter are bomb keys, but on a focused button they press it.
+    await page.evaluate(() => {
+      const you = window.fuseFrenzy?.round?.players[0];
+      if (you) you.alive = false;
+    });
+    await expect(page.locator('#status')).toContainText('The bots got you!');
+    await expect(page.locator('#start')).toBeEnabled();
+    await page.focus('#start');
+    await page.keyboard.press(key);
+    await expect.poll(() => page.evaluate(() => window.fuseFrenzy?.round?.over)).toBe(false);
+    // The pressed button lets go of focus, so Space drops bombs again.
+    await expect(page.locator('#start')).not.toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}
+
 test('a room uses the options chosen when it was created, and guests see them', async ({ context }) => {
   await context.addInitScript(installLocalRelay);
   const errors: string[] = [];

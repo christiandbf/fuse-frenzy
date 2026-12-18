@@ -87,6 +87,11 @@ export function bindInputHandlers(getMode: () => Mode | null, onToggleMute: () =
     // Same keyboard: arrows and Enter belong to player 2. Otherwise both sets drive player 1.
     const arrowsSlot: LocalSlot = mode === MODE.DUO ? 1 : 0;
     const isFreshPress = isDown && !event.repeat;
+    // Space and Enter on a focused button press the button: only keyboard focus leaves one
+    // focused during play, since clicked buttons blur themselves.
+    const pressesButton =
+      event.target instanceof HTMLButtonElement && ['Space', 'Enter', 'NumpadEnter'].includes(event.code);
+    if (pressesButton) return;
     const wasd = KEYS_WASD[event.code];
     const arrow = KEYS_ARROWS[event.code];
 
