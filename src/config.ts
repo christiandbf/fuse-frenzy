@@ -302,7 +302,7 @@ declare const __TURN_SERVERS__: IceServer[];
 
 export const ONLINE = {
   /** Bump when the wire format changes: rooms of different versions never see each other. */
-  protocolVersion: 2,
+  protocolVersion: 3,
   codeLength: 4,
   codeAlphabet: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', // no look-alikes such as 0/O, 1/I
 
