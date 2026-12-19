@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Fuse Frenzy</title>
 <link rel="icon" type="image/svg+xml" href="/src/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#232a4a">
 <meta name="description" content="Fuse Frenzy is a grid-based bomb arena game in the style of Bomberman for up to four players on one device, or eight online. Drop bombs, break crates, grab power-ups and be the last robot standing. Play against bots, two on one keyboard, or online with a room code.">
 </head>
 <body>
@@ -27,6 +30,8 @@
     </div>
   </details>
   <p class="hint"><span aria-hidden="true">⌨️</span> Player 1: WASD + Space (arrows also work when alone)<br>Player 2: arrows + Enter</p>
+  <button type="button" id="install" hidden><span aria-hidden="true">📲</span> Install the game</button>
+  <p id="install-apple" class="hint" hidden><span aria-hidden="true">📲</span> To install: Share → Add to Home Screen</p>
 </div>
 <div id="game" hidden>
   <div id="score"></div>

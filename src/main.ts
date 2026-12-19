@@ -58,6 +58,7 @@ import {
   resetLocalBombPresses,
   setLocalInputListener,
 } from './ui/input';
+import { bindInstall, enableOfflineStart } from './ui/install';
 import { bindMenuSounds } from './ui/menu-sounds';
 import { bindOptionsForm, readOptions } from './ui/options-form';
 import { decodeSnapshot, drawFrame, initRenderer, resetDisplayPositions } from './ui/render';
@@ -304,7 +305,7 @@ function statusMessage(view: SnapshotView | null): string {
       case 'no-relays':
         return NO_RELAYS;
       case 'no-host':
-        return `No host found for ${roomCode}. Check the code, and that you both have the latest version of the page.`;
+        return `No host found for ${roomCode}. Check the code. If it's right, both of you close and reopen the game to get its latest version.`;
       case 'unreachable': {
         const diagnostics = guestDiagnostics();
         const detail = diagnostics ? ` (${formatDiagnostics(diagnostics)})` : '';
@@ -401,6 +402,8 @@ function frame(now: number): void {
 
 initRenderer($<HTMLCanvasElement>('c'));
 bindOptionsForm();
+bindInstall($<HTMLButtonElement>('install'), $('install-apple'));
+enableOfflineStart();
 const toggleMute = bindMenuSounds($<HTMLButtonElement>('mute'));
 
 $('solo').onclick = () => beginLocalSession(MODE.SOLO);

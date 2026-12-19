@@ -13,8 +13,12 @@ npm run build      # typecheck, then build dist/index.html
 npm run preview    # serve the build
 ```
 
-The build is **one self-contained file**, `dist/index.html`, with all JS and CSS inlined (`vite-plugin-singlefile`) the tab icon inlined as a `data:` URL, and the title logo inlined as markup (the `inlineIcon` plugin in `vite.config.ts`).
+The build is **one self-contained page**, `dist/index.html`, with all JS and CSS inlined (`vite-plugin-singlefile`) the tab icon inlined as a `data:` URL, and the title logo inlined as markup (the `inlineIcon` plugin in `vite.config.ts`).
 Open it straight from disk (`file://`) or host it anywhere static. CI publishes it to GitHub Pages on every push to `main` (one-time setup: repo Settings → Pages → Source: "GitHub Actions"). Solo and same-keyboard modes work offline.
+
+### Install it as an app
+
+The hosted game can be installed: use **Install the game** on the menu (Chrome, Edge), or Share → Add to Home Screen on iPhone and iPad. After one online visit, Solo and two-player games start with no connection. Online it always loads the newest version, unless the network takes over 3 seconds. This comes from the files in `public/`, published beside `index.html`; the page works without them. Why: `docs/adr/0003-installable-hosted-game.md`.
 
 ## Scripts
 
@@ -34,32 +38,36 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit and E2E tests on ever
 
 ## Files
 
-| File                     | What it does                                                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.html`             | Markup: menu (with Advanced options), canvas, touch pad, mute button. Loads `src/main.ts`.                                                                                                        |
-| `src/icon.svg`           | Tab icon and title logo: a lit bomb on grass. The build embeds it as a `data:` URL for the tab and as markup for the title, so CSS can animate its `bomb`, `spark` and `glow` (`vite.config.ts`). |
-| `src/styles.css`         | Layout, menu card and title, touch pad, mute button, and the menu animations (off under reduced motion).                                                                                          |
-| `src/config.ts`          | Constants and their types: board sizes, tiles, directions, colours, tuning (`RULES`), game options, modes.                                                                                        |
-| `src/wire.ts`            | Compact snapshot pieces shared by encoder and decoder: open tiles, packed bombs, flame bitmap, Elimination marks. No DOM.                                                                         |
-| `src/types.ts`           | Shared shapes: `Round`, `Player`, `Bomb`, `Intent`, `WireSnapshot`, `SnapshotView`.                                                                                                               |
-| `src/sim/board.ts`       | Board queries (`blastTiles`, `isWalkable`…), `placeBomb`, sudden-death order. No DOM.                                                                                                             |
-| `src/sim/simulation.ts`  | Game rules: `createRound`, `simulateStep`, `encodeSnapshot`. No DOM.                                                                                                                              |
-| `src/sim/bot.ts`         | Bot AI (`chooseBotMove`). No DOM.                                                                                                                                                                 |
-| `src/net/online.ts`      | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.                                                                                                   |
-| `src/net/peer.ts`        | One WebRTC connection: state and control data channels, heartbeat.                                                                                                                                |
-| `src/net/diagnostics.ts` | Why a Guest's direct connection failed: candidate counts from both descriptions, as one line for the status bar.                                                                                  |
-| `src/net/relays.ts`      | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                                                                                                                     |
-| `src/ui/input.ts`        | Keyboard and touch controls for the two local players, and `M` to mute during play.                                                                                                               |
-| `src/ui/render.ts`       | Canvas drawing from a decoded snapshot.                                                                                                                                                           |
-| `src/ui/sound-events.ts` | Which sounds play: compares the last two decoded snapshots (steps, bombs, explosions, power-ups collected…).                                                                                      |
-| `src/ui/audio.ts`        | Sound effects synthesised with Web Audio, and the mute setting.                                                                                                                                   |
-| `src/ui/options-form.ts` | The menu's Advanced options form (board, bots, power-ups), saved in `localStorage`.                                                                                                               |
-| `src/ui/menu-sounds.ts`  | Button hover/Tab and click sounds, the 🔊 mute button, and unlocking audio on the first gesture.                                                                                                  |
-| `src/main.ts`            | Menus, HUD, sessions, the simulation loop and the render loop.                                                                                                                                    |
-| `tests/unit/`            | Vitest tests.                                                                                                                                                                                     |
-| `tests/e2e/`             | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                                                                                                                  |
-| `GLOSSARY.md`            | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Celebration, Elimination, Seat, Bot, Idle robot, Board, Bomb, Flame, Power-up, Kick, Shove, Sudden death.                           |
-| `docs/adr/`              | Architecture decisions.                                                                                                                                                                           |
+| File                          | What it does                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.html`                  | Markup: menu (with Advanced options), canvas, touch pad, mute button. Loads `src/main.ts`.                                                                                                        |
+| `src/icon.svg`                | Tab icon and title logo: a lit bomb on grass. The build embeds it as a `data:` URL for the tab and as markup for the title, so CSS can animate its `bomb`, `spark` and `glow` (`vite.config.ts`). |
+| `src/styles.css`              | Layout, menu card and title, touch pad, mute button, and the menu animations (off under reduced motion).                                                                                          |
+| `src/config.ts`               | Constants and their types: board sizes, tiles, directions, colours, tuning (`RULES`), game options, modes.                                                                                        |
+| `src/wire.ts`                 | Compact snapshot pieces shared by encoder and decoder: open tiles, packed bombs, flame bitmap, Elimination marks. No DOM.                                                                         |
+| `src/types.ts`                | Shared shapes: `Round`, `Player`, `Bomb`, `Intent`, `WireSnapshot`, `SnapshotView`.                                                                                                               |
+| `src/sim/board.ts`            | Board queries (`blastTiles`, `isWalkable`…), `placeBomb`, sudden-death order. No DOM.                                                                                                             |
+| `src/sim/simulation.ts`       | Game rules: `createRound`, `simulateStep`, `encodeSnapshot`. No DOM.                                                                                                                              |
+| `src/sim/bot.ts`              | Bot AI (`chooseBotMove`). No DOM.                                                                                                                                                                 |
+| `src/net/online.ts`           | Rooms: create, join, leave, handshake encryption. The only `src/net/` module `main.ts` imports.                                                                                                   |
+| `src/net/peer.ts`             | One WebRTC connection: state and control data channels, heartbeat.                                                                                                                                |
+| `src/net/diagnostics.ts`      | Why a Guest's direct connection failed: candidate counts from both descriptions, as one line for the status bar.                                                                                  |
+| `src/net/relays.ts`           | Handshake relays: minimal MQTT and WebTorrent-tracker clients over WebSocket.                                                                                                                     |
+| `src/ui/input.ts`             | Keyboard and touch controls for the two local players, and `M` to mute during play.                                                                                                               |
+| `src/ui/render.ts`            | Canvas drawing from a decoded snapshot.                                                                                                                                                           |
+| `src/ui/sound-events.ts`      | Which sounds play: compares the last two decoded snapshots (steps, bombs, explosions, power-ups collected…).                                                                                      |
+| `src/ui/audio.ts`             | Sound effects synthesised with Web Audio, and the mute setting.                                                                                                                                   |
+| `src/ui/options-form.ts`      | The menu's Advanced options form (board, bots, power-ups), saved in `localStorage`.                                                                                                               |
+| `src/ui/install.ts`           | The menu's Install button, the Add to Home Screen hint on iPhone and iPad, and registering the service worker.                                                                                    |
+| `src/ui/menu-sounds.ts`       | Button hover/Tab and click sounds, the 🔊 mute button, and unlocking audio on the first gesture.                                                                                                  |
+| `src/main.ts`                 | Menus, HUD, sessions, the simulation loop and the render loop.                                                                                                                                    |
+| `public/sw.js`                | Service worker: newest version first, the saved copy when the network fails or is slow.                                                                                                           |
+| `public/manifest.webmanifest` | The installed app's name, colours and icons.                                                                                                                                                      |
+| `public/icons/`               | PNG exports of `src/icon.svg`; export them again if it changes. The maskable and Apple ones have square corners, with the bomb at 80% and 90% size so cropping never cuts it.                     |
+| `tests/unit/`                 | Vitest tests.                                                                                                                                                                                     |
+| `tests/e2e/`                  | Playwright tests (real WebRTC, with a BroadcastChannel stand-in for the relays).                                                                                                                  |
+| `GLOSSARY.md`                 | Domain terms: Room, Room code, Host, Guest, Spectator, Round, Celebration, Elimination, Seat, Bot, Idle robot, Board, Bomb, Flame, Power-up, Kick, Shove, Sudden death.                           |
+| `docs/adr/`                   | Architecture decisions.                                                                                                                                                                           |
 
 To tweak gameplay (fuse time, power-up odds, sudden death timing…), edit `RULES` in `src/config.ts`.
 
