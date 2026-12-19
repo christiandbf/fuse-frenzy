@@ -50,7 +50,7 @@ function turnServers(): { urls: string[]; username: string; credential: string }
 
 export default defineConfig({
   // Inline all JS and CSS into dist/index.html: the build opens from file://
-  // and deploys as one static page.
+  // and deploys as one static page. Vite copies public/ beside it, for installing the hosted copy.
   plugins: [inlineIcon(), viteSingleFile()],
   define: { __TURN_SERVERS__: JSON.stringify(turnServers()) },
   base: './',
