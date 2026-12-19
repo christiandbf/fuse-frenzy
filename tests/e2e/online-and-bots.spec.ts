@@ -449,3 +449,23 @@ test('the title logo is inlined into the page as markup, not fetched', async ({ 
   await expect(page.locator('h1 svg.logo .spark')).toBeVisible();
   await expect(page.locator('img[src*="icon.svg"]')).toHaveCount(0);
 });
+
+for (const width of [320, 393]) {
+  test(`Advanced options stay inside the menu card on a ${width}px wide phone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 852 });
+    await page.goto('/');
+    await page.click('#advanced summary');
+    await expect(page.locator('#opt-shove')).toBeVisible();
+    const overflowing = await page.evaluate(() => {
+      const card = document.querySelector('#menu')?.getBoundingClientRect();
+      if (!card) return ['no menu'];
+      return [...document.querySelectorAll('#advanced *')]
+        .filter(element => {
+          const box = element.getBoundingClientRect();
+          return box.width > 0 && (box.left < card.left || box.right > card.right);
+        })
+        .map(element => element.id || element.tagName);
+    });
+    expect(overflowing).toEqual([]);
+  });
+}

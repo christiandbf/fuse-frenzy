@@ -251,7 +251,9 @@ select:disabled {
   opacity: 0.45;
 }
 
+/* Fieldsets refuse to shrink below their content, which Safari 27.0 measures as one unbroken row. */
 .options fieldset {
+  min-width: 0;
   border: 2px solid #3a4066;
   border-radius: 10px;
   margin: 4px 0;
