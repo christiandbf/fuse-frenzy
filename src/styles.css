@@ -1,5 +1,7 @@
 :root {
   color-scheme: dark;
+  /* Scroll but never zoom: Safari on iPhone ignores the viewport meta's zoom limits. */
+  touch-action: pan-x pan-y;
 }
 
 * {
@@ -202,9 +204,119 @@ canvas {
   font-size: 30px;
 }
 
+/*
+ * Playing by touch: the game fills the screen exactly, and the Board takes
+ * whatever room the HUD, the buttons and the pad leave, so none of them can
+ * fall off it. object-fit keeps the Board's shape inside that room.
+ */
 @media (pointer: coarse) {
   #pad.on {
     display: flex;
+  }
+
+  body:has(#game:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  #game {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #game canvas {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    max-height: none;
+    object-fit: contain;
+  }
+
+  #game #pad {
+    width: 100%;
+    margin: 0 auto;
+    padding-bottom: 12px;
+  }
+}
+
+/* Short screens give the title's room to the Board during play. */
+@media (pointer: coarse) and (max-height: 700px) {
+  body:has(#game:not([hidden])) h1 {
+    display: none;
+  }
+
+  /* Clear of the mute button, which the title no longer pushes them below. */
+  #score {
+    gap: 2px 14px;
+    padding: 0 56px;
+  }
+
+  #game p {
+    margin: 2px auto;
+    line-height: 1.3;
+  }
+}
+
+/* Landscape: directions left of the Board, bomb and buttons right. */
+@media (pointer: coarse) and (orientation: landscape) {
+  #game {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 0 12px;
+  }
+
+  #score,
+  #status,
+  #options,
+  #game canvas {
+    grid-column: 2;
+  }
+
+  #score {
+    padding: 0;
+  }
+
+  #game canvas {
+    grid-row: 4;
+    height: 100%;
+    margin: 0;
+    padding: 4px 0;
+  }
+
+  /* Its two halves go to opposite sides of the grid. */
+  #game #pad.on {
+    display: contents;
+  }
+
+  #dirs {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: center;
+  }
+
+  #boom {
+    grid-column: 3;
+    grid-row: 1 / -1;
+    place-self: center;
+  }
+
+  #actions {
+    grid-column: 3;
+    grid-row: 1 / -1;
+    align-self: end;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 4px;
+  }
+
+  #actions button {
+    margin: 3px 0;
+    padding: 6px 12px;
   }
 }
 
